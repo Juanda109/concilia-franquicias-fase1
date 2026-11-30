@@ -240,17 +240,31 @@ class FakeConn:
         return Cur()
 
 
+def _sql_texto(q):
+    """Texto del SQL compuesto con psycopg.sql (sin conexion): identificadores
+    sin comillas y en mayuscula, para comparar con el SQL esperado."""
+    from psycopg import sql
+    if isinstance(q, str):
+        return q
+    if isinstance(q, sql.Composed):
+        return "".join(_sql_texto(parte) for parte in q)
+    if isinstance(q, sql.Identifier):
+        return ".".join(q._obj).upper()
+    if isinstance(q, sql.SQL):
+        return q._obj
+    return "%s"
+
+
 def test_pmpd1322_persiste_incidencia_y_operacion_con_fk(tmp_path):
     r = PMPD1322Parser().parse(listado_5434(tmp_path))
     conn = FakeConn()
     n = ResultRepository(conn).insert_records("PMPD1322", 7, r.records, reportes=r.reportes)
     assert n == 1
-    sqls = [s for s, _ in conn.sql]
+    sqls = [_sql_texto(s) for s, _ in conn.sql]
     assert "DELETE FROM CON_PMPD1322_OPERACION WHERE ID_INCIDENCIA IN (SELECT ID_PMPD1322_INCIDENCIA" in sqls[0]
     assert sqls[2].startswith("INSERT INTO CON_PMPD1322_INCIDENCIA") and "RETURNING ID_PMPD1322_INCIDENCIA" in sqls[2]
-    ins_op, params = conn.sql[3]
-    assert ins_op.startswith("INSERT INTO CON_PMPD1322_OPERACION (ID_ARCHIVO,ID_INCIDENCIA,NUMERO_LINEA,")
-    assert params[:2] == [7, 101]
+    assert sqls[3].startswith("INSERT INTO CON_PMPD1322_OPERACION (ID_ARCHIVO,ID_INCIDENCIA,NUMERO_LINEA,")
+    assert conn.sql[3][1][:2] == [7, 101]
 
 
 # ------------------------------------- mismas validaciones que los demas parsers
