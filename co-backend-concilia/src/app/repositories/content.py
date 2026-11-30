@@ -4,7 +4,7 @@ TABLES={
  'HA22':'CON_HA22_RESULTADO','HA26':'CON_HA26_RESULTADO','HA32':'CON_HA32_RESULTADO',
  'CAET':'CON_CANJE_RESULTADO','CANT':'CON_CANT_RESULTADO','DEPO':'CON_DEPOSITO_RESULTADO',
  'CARTA_COMPENSACION':'CON_CARTA_COMP_RESULTADO','PMD':'CON_PMD_RESULTADO','MEP':'CON_MEP_RESULTADO',
- 'ISS':'CON_ISS_RESULTADO'
+ 'ISS':'CON_ISS_RESULTADO','PMPD1322_REDEBAN':'CON_PMPD1322_CONSISTENCIA','PMRD8000':'CON_PMRD8000_RESULTADO'
 }
 
 HEADER_OVERRIDES={'NUMERO_LINEA':'Número Línea'}
@@ -39,6 +39,18 @@ class ContentRepository:
             rows=self._rows(cur,all_cols,visibles)
             total=self.conn.execute('''SELECT COUNT(*) FROM CON_VSS_DETALLE d JOIN CON_VSS_REPORTE r ON r.ID_VSS_REPORTE=d.ID_VSS_REPORTE WHERE r.ID_ARCHIVO=%s''',(id_archivo,)).fetchone()[0]
             return rows,total,headers
+        if tipo=='PMPD1322':
+            # Incidencia (padre) + su operacion (detalle) en una sola fila.
+            cur=self.conn.execute('''SELECT i.NUMERO_LINEA,i.OFICINA,i.NUMERO,i.NUMERO_REFERENCIA,i.CODIGO_INCIDENCIA,i.RAZON,
+ i.NUMERO_TARJETA,o.FECHA_OPERACION,o.IMPORTE,o.CODIGO_MO,i.DESCRIPCION,o.NUMERO_PAGINA
+ FROM CON_PMPD1322_INCIDENCIA i LEFT JOIN CON_PMPD1322_OPERACION o ON o.ID_INCIDENCIA=i.ID_PMPD1322_INCIDENCIA
+ WHERE i.ID_ARCHIVO=%s ORDER BY i.NUMERO_LINEA,o.NUMERO_LINEA LIMIT %s OFFSET %s''',(id_archivo,size,page*size))
+            all_cols=[c.name for c in cur.description]
+            visibles,headers=_headers(all_cols)
+            rows=self._rows(cur,all_cols,visibles)
+            total=self.conn.execute('''SELECT COUNT(*) FROM CON_PMPD1322_INCIDENCIA i LEFT JOIN CON_PMPD1322_OPERACION o
+ ON o.ID_INCIDENCIA=i.ID_PMPD1322_INCIDENCIA WHERE i.ID_ARCHIVO=%s''',(id_archivo,)).fetchone()[0]
+            return rows,total,headers
         table=TABLES.get(tipo)
         if not table: raise KeyError(tipo)
         cur=self.conn.execute(sql.SQL('SELECT * FROM {} WHERE ID_ARCHIVO=%s ORDER BY NUMERO_LINEA NULLS LAST LIMIT %s OFFSET %s').format(_tabla(table)),(id_archivo,size,page*size))
@@ -53,9 +65,13 @@ class ContentRepository:
  (SELECT ID_VSS_REPORTE FROM CON_VSS_REPORTE WHERE ID_ARCHIVO=%s)''',(id_archivo,))
             self.conn.execute('DELETE FROM CON_VSS_REPORTE WHERE ID_ARCHIVO=%s',(id_archivo,))
             return
+        if tipo=='PMPD1322':
+            self.conn.execute('DELETE FROM CON_PMPD1322_OPERACION WHERE ID_ARCHIVO=%s',(id_archivo,))
+            self.conn.execute('DELETE FROM CON_PMPD1322_INCIDENCIA WHERE ID_ARCHIVO=%s',(id_archivo,))
+            return
         table=TABLES.get(tipo)
         # A diferencia de page(), un tipo sin tabla de resultado (insumo aun
-        # sin parser, ej. PMPD1322/PMRD8000) no es un error aqui: no hay nada
+        # sin parser ni tabla de resultado) no es un error aqui: no hay nada
         # que borrar, y ELIMINAR_ARCHIVO puede llegar a mostrarse para
         # cualquier insumo que se haya intentado cargar.
         if not table: return

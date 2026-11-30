@@ -9,8 +9,11 @@ from app.parsers.pmd import PMDParser
 from app.parsers.mep import MEPParser
 from app.parsers.vss import VSSParser
 from app.parsers.iss import ISSParser
+from app.parsers.pmpd1322 import PMPD1322Parser, PMPD1322RedebanParser
+from app.parsers.pmrd8000 import PMRD8000Parser
 PARSERS={"HA22":HA22Parser(),"HA26":HA26Parser(),"HA32":HA32Parser(),"CAET":CAETParser(),"CANT":CANTParser(),
-"DEPO":DEPOParser(),"CARTA_COMPENSACION":CartaCompensacionParser(),"PMD":PMDParser(),"MEP":MEPParser(),"VSS":VSSParser(),"ISS":ISSParser()}
+"DEPO":DEPOParser(),"CARTA_COMPENSACION":CartaCompensacionParser(),"PMD":PMDParser(),"MEP":MEPParser(),"VSS":VSSParser(),"ISS":ISSParser(),
+"PMPD1322":PMPD1322Parser(),"PMPD1322_REDEBAN":PMPD1322RedebanParser(),"PMRD8000":PMRD8000Parser()}
 def get_parser(tipo):
     if tipo not in PARSERS: raise KeyError(f"Parser no implementado todavía: {tipo}")
     return PARSERS[tipo]
