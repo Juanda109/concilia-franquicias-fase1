@@ -99,19 +99,20 @@ def test_5434_solo_cabecera_no_trae_incidencias(tmp_path):
 def test_pmpd1322_rechaza_listado_de_consistencia(tmp_path):
     p = escribir(tmp_path, cabecera("MPLS5431", "CONSISTENCIA: RECIBIDAS NO ENCONTRADAS", 44, COLS_5431))
     r = PMPD1322Parser().parse(p)
-    assert [e.codigo for e in r.errors] == ["PROGRAMA_NO_CORRESPONDE"]
+    assert [e.codigo for e in r.errors] == ["HEADER_INVALIDO"]
+    assert "MPLS5434" in r.errors[0].mensaje and "MPLS5431" in r.errors[0].mensaje
     assert r.records == []
 
 
 def test_redeban_rechaza_mep_incidencias(tmp_path):
     r = PMPD1322RedebanParser().parse(listado_5434(tmp_path))
-    assert [e.codigo for e in r.errors] == ["PROGRAMA_NO_CORRESPONDE"]
+    assert [e.codigo for e in r.errors] == ["HEADER_INVALIDO"]
 
 
 def test_archivo_sin_cabecera(tmp_path):
     p = escribir(tmp_path, ["cualquier cosa"])
     r = PMPD1322RedebanParser().parse(p)
-    assert {e.codigo for e in r.errors} >= {"ARCHIVO_SIN_CABECERA"}
+    assert [e.codigo for e in r.errors] == ["HEADER_INVALIDO"]
 
 
 def test_5432_con_monto_diferente_varias_paginas(tmp_path):
@@ -250,3 +251,55 @@ def test_pmpd1322_persiste_incidencia_y_operacion_con_fk(tmp_path):
     ins_op, params = conn.sql[3]
     assert ins_op.startswith("INSERT INTO CON_PMPD1322_OPERACION (ID_ARCHIVO,ID_INCIDENCIA,NUMERO_LINEA,")
     assert params[:2] == [7, 101]
+
+
+# ------------------------------------- mismas validaciones que los demas parsers
+
+import pytest
+from app.repositories.error_registro import ErrorRegistroRepository
+
+XLSX = b"PK\x03\x04" + b"\x00" * 40 + b"xl/workbook.xml"
+
+
+@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()],
+                         ids=lambda p: p.tipo_insumo)
+def test_excel_cargado_por_error_es_header_invalido(tmp_path, parser):
+    p = tmp_path / "101126.xlsx"
+    p.write_bytes(XLSX)
+    r = parser.parse(p)
+    assert [e.codigo for e in r.errors] == ["HEADER_INVALIDO"] and r.records == []
+    assert "Excel" in r.errors[0].mensaje and f"Encabezado {parser.tipo_insumo} no coincide" in r.errors[0].mensaje
+    assert "\x00" not in str(r.errors)
+
+
+@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()],
+                         ids=lambda p: p.tipo_insumo)
+def test_archivo_vacio(tmp_path, parser):
+    p = tmp_path / "vacio.TXT"
+    p.write_bytes(b"\r\n  \r\n")
+    assert [e.codigo for e in parser.parse(p).errors] == ["ARCHIVO_VACIO"]
+
+
+@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()],
+                         ids=lambda p: p.tipo_insumo)
+def test_binario_con_nul_es_header_invalido(tmp_path, parser):
+    p = tmp_path / "x.TXT"
+    p.write_bytes(b"abc\x00def")
+    assert [e.codigo for e in parser.parse(p).errors] == ["HEADER_INVALIDO"]
+
+
+def test_texto_de_otro_insumo_es_un_solo_header_invalido(tmp_path):
+    p = tmp_path / "DESCARHA22_F261113.TXT"
+    p.write_text("TX_ORIGEN|TABLA_ORIGEN|EMPRESA\nHA22|INTERFAZ|0013\n", encoding="ascii")
+    for parser in (PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()):
+        r = parser.parse(p)
+        assert [e.codigo for e in r.errors] == ["HEADER_INVALIDO"], parser.tipo_insumo
+
+
+def test_error_registro_quita_nul_antes_de_guardar():
+    from app.ingestion.result import RecordError
+    conn = FakeConn()
+    ErrorRegistroRepository(conn).save_many(1, "PMRD8000", "PROCESAMIENTO", "c",
+                                            [RecordError(1, "C\x00", "HEADER_INVALIDO", "m\x00", "v\x00")])
+    params = conn.sql[1][1]
+    assert all("\x00" not in str(x) for x in params)
