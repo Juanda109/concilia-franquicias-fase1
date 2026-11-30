@@ -75,4 +75,13 @@ def test_pmpd1322_redeban_listados_de_consistencia():
         assert validar_nombre("PMPD1322_REDEBAN", nombre, "2026-11-25") == (True, True, "2026-11-25")
     assert validar_nombre("PMPD1322_REDEBAN", "COBD.MP.FISD1.MPD1322.MPLC5434.D1261125.TXT", "2026-11-25")[1] is False
     assert "MPLC5431" in formato_esperado("PMPD1322_REDEBAN")
-    assert formato_esperado("PMRD8000") is None
+
+
+def test_pmrd8000_trae_la_fecha_del_dia_anterior():
+    nombre = "PMRD8000_GEN-ARCH-OUTG-ASCRED_F261112.TXT"
+    assert fecha_esperada_archivo("PMRD8000", "2026-11-13") == "2026-11-12"
+    assert validar_nombre("PMRD8000", nombre, "2026-11-12") == (True, True, "2026-11-12")
+    assert validar_nombre("PMRD8000", nombre.lower(), "2026-11-12")[1] is True
+    for malo in ["CAET_F261119_SINTETICO.txt", "PMRD8000_F261112.TXT", "PMRD8000_GEN-ARCH-OUTG-ASCRED_F20261112.TXT"]:
+        assert validar_nombre("PMRD8000", malo, "2026-11-12") == (True, False, None), malo
+    assert "PMRD8000_GEN-ARCH-OUTG-ASCRED_FAAMMDD.TXT" in formato_esperado("PMRD8000")

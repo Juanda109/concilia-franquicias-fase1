@@ -10,8 +10,8 @@ from datetime import date, timedelta
 # año: el año se toma de la fecha contable de la jornada, ver
 # validar_nombre) o 'DDMMMAA' (día + mes abreviado en español o inglés +
 # año de 2 cifras, ej. 10NOV26).
-# Tipos sin regla aquí (MEP, PMRD8000) no tienen estructura de nombre
-# confirmada todavía: no se valida nada para ellos.
+# Tipos sin regla aquí (MEP) no tienen estructura de nombre confirmada
+# todavía: no se valida nada para ellos.
 _MESES_ES={'ENERO':1,'FEBRERO':2,'MARZO':3,'ABRIL':4,'MAYO':5,'JUNIO':6,
  'JULIO':7,'AGOSTO':8,'SEPTIEMBRE':9,'OCTUBRE':10,'NOVIEMBRE':11,'DICIEMBRE':12}
 _MESES_ABREV={'ENE':1,'JAN':1,'FEB':2,'MAR':3,'ABR':4,'APR':4,'MAY':5,'JUN':6,'JUL':7,
@@ -26,6 +26,9 @@ PATRONES={
               'COBD.MP.FISD1.MPD1322.MPLC5434.D1AAMMDD.TXT (ej. COBD.MP.FISD1.MPD1322.MPLC5434.D1261113.TXT)')],
  "PMPD1322_REDEBAN":[(re.compile(r'^COBD\.MP\.FISD1\.MPD1322\.MPLC543[123]\.D1(\d{6})\.TXT$',re.I),'AAMMDD',
               'COBD.MP.FISD1.MPD1322.MPLC5431.D1AAMMDD.TXT, MPLC5432 o MPLC5433 (ej. COBD.MP.FISD1.MPD1322.MPLC5431.D1261113.TXT)')],
+ # Listado GEN-ARCH-OUTG-ASCRED del job Host PMRD8000 (canje enviado del dia anterior).
+ "PMRD8000":[(re.compile(r'^PMRD8000_GEN-ARCH-OUTG-ASCRED_F(\d{6})\.TXT$',re.I),'AAMMDD',
+              'PMRD8000_GEN-ARCH-OUTG-ASCRED_FAAMMDD.TXT (ej. PMRD8000_GEN-ARCH-OUTG-ASCRED_F261112.TXT)')],
  "HA22":[(re.compile(r'^DESCARHA22_F(\d{6})\.TXT$',re.I),'AAMMDD','DESCARHA22_FAAMMDD.TXT (ej. DESCARHA22_F261110.TXT)')],
  "HA26":[(re.compile(r'^DESCARHA26_F(\d{6})\.TXT$',re.I),'AAMMDD','DESCARHA26_FAAMMDD.TXT (ej. DESCARHA26_F261110.TXT)')],
  "HA32":[(re.compile(r'^DESCARHA32_F(\d{6})\.TXT$',re.I),'AAMMDD','DESCARHA32_FAAMMDD.TXT (ej. DESCARHA32_F261110.TXT)')],
@@ -53,8 +56,9 @@ PATRONES={
 # Insumos cuyo archivo trae la fecha del dia anterior a la fecha contable de
 # la jornada (dia calendario): para la jornada del 11/11 llega
 # PMDGeneralEntidad20261110.xls y VSS BBVA 10NOV26.txt. Los demas tipos traen
-# la misma fecha de la jornada.
-DESFASE_DIAS={"PMD":1,"VSS":1}
+# la misma fecha de la jornada. PMRD8000 tambien: el soporte de la jornada del
+# 13/11 trae el listado GEN-ARCH-OUTG-ASCRED del 12/11 (canje enviado del 12/11).
+DESFASE_DIAS={"PMD":1,"VSS":1,"PMRD8000":1}
 
 def fecha_esperada_archivo(tipo_insumo:str,fecha_contable_iso:str)->str:
  """Fecha que debe traer el nombre del archivo para la jornada dada."""
