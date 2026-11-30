@@ -79,9 +79,9 @@ class PMRD8000Parser(Parser):
         faltan = [m for m in ("GENERACION ARCHIVO OUTGOING", "N.REG.", "VLR.OPERACIONES") if m not in texto]
         if faltan:
             result.errors.append(RecordError(1, None, "HEADER_INVALIDO",
-                                             "Encabezado PMRD8000 no coincide: no se encontro "
-                                             + ", ".join(f"'{m}'" for m in faltan)
-                                             + " del listado GENERACION ARCHIVO OUTGOING - ASCREDIBANCO"))
+                                             "Encabezado PMRD8000 no coincide: el archivo no es el listado "
+                                             "GENERACION ARCHIVO OUTGOING - ASCREDIBANCO",
+                                             ", ".join(faltan)))
             return result
         fines = dict(FIN_DEFECTO)
         fin_iva = FIN_IVA_DEFECTO
