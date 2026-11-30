@@ -241,6 +241,9 @@ function nombreFuente(fuente) {
 const NOMBRE_INSUMO = {
   ISS: 'Posición Neta',
   VSS: 'VSS',
+  PMPD1322: 'INCIDENCIAS PMPD1322',
+  PMPD1322_REDEBAN: 'INCID-REDEBAN-2 PMPD1322',
+  PMRD8000: 'GEN-ARCH-OUTG-ASCRED PMRD8000',
 };
 function nombreInsumo(tipo) {
   return NOMBRE_INSUMO[tipo] ?? tipo;

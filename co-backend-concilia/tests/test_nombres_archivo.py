@@ -60,3 +60,19 @@ def test_vss_dia_de_un_digito():
     assert validar_nombre("VSS", "VSS BBVA 09 NOVIEMBRE.txt", "2026-11-09") == (True, True, "2026-11-09")
     assert validar_nombre("VSS", "VSS BBVA 9NOV26.txt", "2026-11-09") == (True, True, "2026-11-09")
     assert validar_nombre("VSS", "VSS BBVA 09NOV26.txt", "2026-11-09") == (True, True, "2026-11-09")
+
+
+def test_pmpd1322_incidencias_mplc5434():
+    assert validar_nombre("PMPD1322", "COBD.MP.FISD1.MPD1322.MPLC5434.D1261113.TXT", "2026-11-13") == (True, True, "2026-11-13")
+    for nombre in ["COBD.MP.FISD1.MPD1322.MPLC5431.D1261113.TXT", "GOF.MP.FISD1.MPD1322.MP132210.MPLC5434.D1261113",
+                   "COBD.MP.FISD1.MPD1322.MPLC5434.D261113.TXT"]:
+        assert validar_nombre("PMPD1322", nombre, "2026-11-13") == (True, False, None), nombre
+
+
+def test_pmpd1322_redeban_listados_de_consistencia():
+    for prog in ("5431", "5432", "5433"):
+        nombre = f"COBD.MP.FISD1.MPD1322.MPLC{prog}.D1261125.TXT"
+        assert validar_nombre("PMPD1322_REDEBAN", nombre, "2026-11-25") == (True, True, "2026-11-25")
+    assert validar_nombre("PMPD1322_REDEBAN", "COBD.MP.FISD1.MPD1322.MPLC5434.D1261125.TXT", "2026-11-25")[1] is False
+    assert "MPLC5431" in formato_esperado("PMPD1322_REDEBAN")
+    assert formato_esperado("PMRD8000") is None
