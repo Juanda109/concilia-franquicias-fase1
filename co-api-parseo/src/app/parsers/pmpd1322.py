@@ -167,7 +167,7 @@ def leer_listado(lineas: list[str], tipo: str = "PMPD1322"):
     incidencias, errores, diagnosticos, cabeceras = [], [], [], []
     primera = next((l for l in lineas if l.strip()), "")
     if CABECERA not in primera:
-        errores.append(_header_invalido(1, tipo, f"la primera linea no es la cabecera '{CABECERA}' del listado PMPD1322"))
+        errores.append(_header_invalido(1, tipo, f"el archivo no es un listado PMPD1322 ({CABECERA})"))
         return incidencias, errores, diagnosticos, cabeceras
     pagina = None
     estado = "fuera"   # fuera -> cabecera -> columnas -> detalle
