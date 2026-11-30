@@ -25,6 +25,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from app.ingestion.result import IngestionResult, RecordError
+from app.parsers._listado_host import leer_texto
 from app.parsers.base import Parser
 
 # Titulo de columna -> campo; VLR.IVA esta en la segunda linea del encabezado.
@@ -69,8 +70,19 @@ class PMRD8000Parser(Parser):
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
-        texto = source.read_bytes().decode("latin-1")
-        lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        lineas = leer_texto(source, result, self.tipo_insumo)
+        if lineas is None:
+            return result
+        # Mismo criterio que los demas parsers: si el encabezado del listado no
+        # esta, un unico HEADER_INVALIDO y no se revisa fila por fila.
+        texto = "\n".join(lineas)
+        faltan = [m for m in ("GENERACION ARCHIVO OUTGOING", "N.REG.", "VLR.OPERACIONES") if m not in texto]
+        if faltan:
+            result.errors.append(RecordError(1, None, "HEADER_INVALIDO",
+                                             "Encabezado PMRD8000 no coincide: no se encontro "
+                                             + ", ".join(f"'{m}'" for m in faltan)
+                                             + " del listado GENERACION ARCHIVO OUTGOING - ASCREDIBANCO"))
+            return result
         fines = dict(FIN_DEFECTO)
         fin_iva = FIN_IVA_DEFECTO
         programa = None
@@ -156,7 +168,7 @@ class PMRD8000Parser(Parser):
                 concepto = None
         if not vio_encabezado:
             result.errors.append(RecordError(1, None, "HEADER_INVALIDO",
-                                             "No se encontro el encabezado DETALLE / N.REG. / VLR.OPERACIONES del listado PMRD8000"))
+                                             "Encabezado PMRD8000 no coincide: falta la linea DETALLE / N.REG. / VLR.OPERACIONES"))
         if result.errors:
             result.records.clear()
             return result

@@ -41,6 +41,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from app.ingestion.result import IngestionResult, RecordError
+from app.parsers._listado_host import leer_texto
 from app.parsers.base import Parser
 
 ANCHO = 133
@@ -148,15 +149,26 @@ def _fecha(texto: str) -> str:
     raise ValueError(texto)
 
 
-def leer_listado(source: Path):
+CABECERA = "MEDIOS DE PAGO - CENTRO ADMINISTRADOR"
+
+
+def _header_invalido(n, tipo, detalle, valor=None):
+    return RecordError(n, None, "HEADER_INVALIDO", f"Encabezado {tipo} no coincide: {detalle}", valor)
+
+
+def leer_listado(lineas: list[str], tipo: str = "PMPD1322"):
     """Recorre el spool y devuelve (incidencias, errores, diagnosticos, cabeceras).
 
     Cada incidencia es un dict con los campos del encabezado de su pagina mas
     numero_linea, numero_pagina, programa, oficina, fecha_listado, descripcion
-    y linea_original (ya enmascarada)."""
-    texto = source.read_bytes().decode("latin-1")
-    lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    y linea_original (ya enmascarada). Si el archivo no empieza con la cabecera
+    del listado devuelve un unico HEADER_INVALIDO, igual que los demas parsers
+    cuando el encabezado no coincide."""
     incidencias, errores, diagnosticos, cabeceras = [], [], [], []
+    primera = next((l for l in lineas if l.strip()), "")
+    if CABECERA not in primera:
+        errores.append(_header_invalido(1, tipo, f"la primera linea no es la cabecera '{CABECERA}' del listado PMPD1322"))
+        return incidencias, errores, diagnosticos, cabeceras
     pagina = None
     estado = "fuera"   # fuera -> cabecera -> columnas -> detalle
     cols = []
@@ -166,7 +178,7 @@ def leer_listado(source: Path):
             continue
         asa, cuerpo = linea[:1], linea[1:].rstrip()
         cuerpo_col = " " + cuerpo  # indices de columna = posicion en la linea completa
-        if asa == "1" or "MEDIOS DE PAGO - CENTRO ADMINISTRADOR" in cuerpo:
+        if asa == "1" or CABECERA in cuerpo:
             pagina = {"numero_linea": n, "fecha_listado": None, "programa": None, "titulo": None,
                       "numero_pagina": None, "oficina": None}
             m = _RE_FECHA.search(cuerpo)
@@ -174,11 +186,6 @@ def leer_listado(source: Path):
                 pagina["fecha_listado"] = m.group(1)
             cabeceras.append(pagina)
             estado, actual = "cabecera", None
-            continue
-        if pagina is None:
-            errores.append(RecordError(n, None, "CABECERA_NO_ENCONTRADA",
-                                       "La linea aparece antes de la cabecera del listado (BBVA ... CENTRO ADMINISTRADOR)",
-                                       cuerpo[:200]))
             continue
         if estado == "cabecera":
             m = _RE_PROGRAMA.search(cuerpo)
@@ -200,8 +207,7 @@ def leer_listado(source: Path):
         if estado == "columnas":
             if _es_guiones(cuerpo):
                 if not cols:
-                    errores.append(RecordError(n, None, "ENCABEZADO_COLUMNAS_INVALIDO",
-                                               "No se encontro el encabezado de columnas entre las lineas de guiones"))
+                    errores.append(_header_invalido(n, tipo, "falta la linea de titulos de columna entre las lineas de guiones"))
                 estado = "detalle"
                 continue
             cols = _columnas(cuerpo_col)
@@ -211,8 +217,8 @@ def leer_listado(source: Path):
                                                     f"Columna '{titulo}' del encabezado no tiene campo; su valor queda solo en LINEA_ORIGINAL",
                                                     titulo))
             if not any(c[2] == "numero" for c in cols):
-                errores.append(RecordError(n, None, "ENCABEZADO_COLUMNAS_INVALIDO",
-                                           "El encabezado de columnas no trae la columna NUMERO", cuerpo[:200]))
+                errores.append(_header_invalido(n, tipo, "los titulos de columna no traen la columna NUMERO",
+                                                cuerpo.strip()[:200]))
             continue
         # estado == "detalle"
         if _es_guiones(cuerpo):
@@ -232,19 +238,21 @@ def leer_listado(source: Path):
         diagnosticos.append(RecordError(n, None, "LINEA_NO_RECONOCIDA",
                                         "Linea de detalle sin NUMERO que no es continuacion de una incidencia",
                                         enmascarar_linea(texto_linea)[:200]))
-    if not cabeceras:
-        errores.append(RecordError(1, None, "ARCHIVO_SIN_CABECERA",
-                                   "El archivo no tiene la cabecera de un listado PMPD1322 (MEDIOS DE PAGO - CENTRO ADMINISTRADOR)"))
     return incidencias, errores, diagnosticos, cabeceras
 
 
 def _validar_programa(cabeceras, permitidos, errores, tipo):
+    """El programa de la cabecera (MPLS543x) debe ser el del insumo: un solo
+    error por programa distinto, no uno por pagina."""
+    vistos = set()
     for cab in cabeceras:
-        if cab["programa"] not in permitidos:
-            errores.append(RecordError(cab["numero_linea"], "PROGRAMA", "PROGRAMA_NO_CORRESPONDE",
-                                       f"El insumo {tipo} espera el listado {'/'.join(permitidos)}; "
-                                       f"el archivo trae {cab['programa'] or 'una cabecera sin programa'}",
-                                       cab["programa"]))
+        prog = cab["programa"]
+        if prog in permitidos or prog in vistos:
+            continue
+        vistos.add(prog)
+        errores.append(_header_invalido(cab["numero_linea"], tipo,
+                                        f"se esperaba el listado {' / '.join(permitidos)} y el archivo trae "
+                                        f"{prog or 'una cabecera sin programa'}", prog))
 
 
 def _convertir(inc, errores):
@@ -271,7 +279,10 @@ class PMPD1322Parser(Parser):
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
-        incidencias, errores, diagnosticos, cabeceras = leer_listado(source)
+        lineas = leer_texto(source, result, self.tipo_insumo)
+        if lineas is None:
+            return result
+        incidencias, errores, diagnosticos, cabeceras = leer_listado(lineas, self.tipo_insumo)
         result.errors.extend(errores)
         result.diagnosticos.extend(diagnosticos)
         _validar_programa(cabeceras, PROGRAMAS_INCIDENCIAS, result.errors, self.tipo_insumo)
@@ -306,7 +317,10 @@ class PMPD1322RedebanParser(Parser):
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
-        incidencias, errores, diagnosticos, cabeceras = leer_listado(source)
+        lineas = leer_texto(source, result, self.tipo_insumo)
+        if lineas is None:
+            return result
+        incidencias, errores, diagnosticos, cabeceras = leer_listado(lineas, self.tipo_insumo)
         result.errors.extend(errores)
         result.diagnosticos.extend(diagnosticos)
         _validar_programa(cabeceras, PROGRAMAS_REDEBAN, result.errors, self.tipo_insumo)
