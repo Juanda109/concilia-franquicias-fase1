@@ -1,4 +1,5 @@
 from app.ingestion.registry import get_parser
+from app.ingestion.huella import sha256_archivo, version_parser, validar_fecha_contenido, diagnostico_duplicado
 from app.repositories.archivo import ArchivoRepository
 from app.repositories.error_registro import ErrorRegistroRepository
 from app.repositories.trazabilidad import TrazabilidadRepository
@@ -16,7 +17,12 @@ class ParseoOrchestrator:
   try:
    try:
     source=descargar(minio_key)
+    sha256=sha256_archivo(source)
     result=parser.parse(source)
+    validar_fecha_contenido(parser,result,minio_key)
+    ar.set_huella(id_archivo,sha256,version_parser(parser))
+    duplicado=diagnostico_duplicado(ar.buscar_duplicado(id_archivo,sha256))
+    if duplicado: result.diagnosticos.append(duplicado)
     ar.set_total(id_archivo,len(result.records));self.conn.commit()
    except Exception as exc:
     ar.update_procesamiento(id_archivo,"Error",str(exc));tr.add(id_archivo,"PROCESAMIENTO","Procesando","Error","ERROR_PROCESAMIENTO",correlation_id);self.conn.commit();raise
