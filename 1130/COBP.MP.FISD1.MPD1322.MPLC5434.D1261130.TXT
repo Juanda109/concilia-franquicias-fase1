@@ -1,0 +1,18 @@
+1 BBVA                                          MEDIOS DE PAGO - CENTRO ADMINISTRADOR                             FECHA:  01-12-2026 
+  MPLS5434                                   LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS                           PAGINA:          1 
+0 OFICINA:      0017                                                                                                                 
+0------------------------------------------------------------------------------------------------------------------------------------
+ -   NUMERO     NUMERO REFERENCIA       C. INC.   RAZON      NUMERO DE TARJETA         FECHA OPERACION              IMPORTE   COD M/O
+ ------------------------------------------------------------------------------------------------------------------------------------
+0         1     0000000000000000002400    05      DE BAJA     4912685145730419            2026-11-25                8,290.00   62    
+0               NOTAS DB. - ORI. CONSULTA                                                                                            
+0         2     0000000000000000002630    05      DE BAJA     4912685145730419            2026-11-25                8,290.00   62    
+0               NOTAS DB. - ORI. CONSULTA                                                                                            
+1 BBVA                                          MEDIOS DE PAGO - CENTRO ADMINISTRADOR                             FECHA:  01-12-2026 
+  MPLS5434                                   LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS                           PAGINA:          2 
+0 OFICINA:      0017                                                                                                                 
+0------------------------------------------------------------------------------------------------------------------------------------
+ -   NUMERO     NUMERO REFERENCIA       C. INC.   RAZON      NUMERO DE TARJETA         FECHA OPERACION              IMPORTE   COD M/O
+ ------------------------------------------------------------------------------------------------------------------------------------
+0         3     74692166332408566571767   25      DE BAJA     4504077648348580            2026-11-28               11,715.00   22    
+0               APPLE.COM/BILL                                                                                                       

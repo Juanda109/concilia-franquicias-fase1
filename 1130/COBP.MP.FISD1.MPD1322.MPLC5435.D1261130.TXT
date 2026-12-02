@@ -1,0 +1,16 @@
+1 BBVA                                          MEDIOS DE PAGO - CENTRO ADMINISTRADOR                             FECHA:  00-00-0000 
+  MPLS5435                                   LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS                           PAGINA:          1 
+0 OFICINA:                                                                                                                           
+0------------------------------------------------------------------------------------------------------------------------------------
+ -   NUMERO     NUMERO REFERENCIA       C. INC.   RAZON      NUMERO DE TARJETA         FECHA OPERACION              IMPORTE   COD M/O
+ ------------------------------------------------------------------------------------------------------------------------------------
+00000001        175334985803              05      DE BAJA     5188417026114230            2026-11-27               12,900.00   00    
+0               DLO*GOOGLE GOOGLEONE 2                                                                                               
+1 BBVA                                          MEDIOS DE PAGO - CENTRO ADMINISTRADOR                             FECHA:  00-00-0000 
+  MPLS5435                                   LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS                           PAGINA:          2 
+0 OFICINA:                                                                                                                           
+0------------------------------------------------------------------------------------------------------------------------------------
+ -   NUMERO     NUMERO REFERENCIA       C. INC.   RAZON      NUMERO DE TARJETA         FECHA OPERACION              IMPORTE   COD M/O
+ ------------------------------------------------------------------------------------------------------------------------------------
+00000002        000000000000              25      DE BAJA     5188417090787374            2026-10-12              479,683.00   22    
+0               DESPEGAR COLOMBIA                                                                                                    
