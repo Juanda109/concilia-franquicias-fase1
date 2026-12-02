@@ -1,7 +1,9 @@
 """Listado Host PMRD8000 - GEN-ARCH-OUTG-ASCRED (programa MRLS78xx).
 
 "GENERACION ARCHIVO OUTGOING - ASCREDIBANCO / CANJE ENVIADO DEL DD-MM-AAAA".
-Spool de 133 columnas con control de carro ASA en la columna 1. Cada pagina:
+Spool de 133 columnas con control de carro ASA en la columna 1 (en produccion
+los renglones vacios del formulario vienen rellenos con NUL y con un VLR.IVA
+0.00 suelto despues de cada fila). Cada pagina:
 
   1 0013 BBV - BANCO GANADERO        MRLS7801          PAGINA:   n
     0017 DEPARTAMENTO DE TARJETAS                      FECHA: DD-MM-AAAA
@@ -25,7 +27,8 @@ consolidacion) y adaptadas al formato real (lineas recortadas a la derecha,
 no siempre de 133 bytes):
   - "CANJE ENVIADO DEL dd-mm-aaaa" obligatorio y unico (HEADER_INVALIDO); se
     devuelve como control FECHA_CONTENIDO y el orquestador lo compara con la
-    jornada (desfase_contenido = 1 dia, igual que la fecha del nombre).
+    jornada (desfase_contenido = 0: el canje enviado del dd-mm se carga en la
+    jornada de ese mismo dia, igual que la fecha del nombre).
   - Un solo TOTAL por seccion (TOTAL_REPETIDO).
   - Diagnosticos no bloqueantes: concepto sin linea de importes, fila sin
     VLR.IVA, fila con columnas vacias, seccion sin TOTAL y conceptos cuya suma
@@ -61,7 +64,7 @@ _MARCAS_CABECERA = ("PAGINA:", "FECHA:", "GENERACION ARCHIVO", "CANJE ENVIADO DE
 _RE_CANJE = re.compile(r"CANJE ENVIADO DEL\s+(\d{2}-\d{2}-\d{4})")
 CAMPOS_VALOR = ("valor_operaciones", "valor_propinas", "valor_iva", "valor_total", "valor_descuento",
                 "valor_intercambio")
-VERSION = "2"
+VERSION = "3"
 
 
 def _header_invalido(detalle, valor=None):
@@ -145,8 +148,8 @@ def _validar_filas(filas, diagnosticos):
 class PMRD8000Parser(Parser):
     tipo_insumo = "PMRD8000"
     version = VERSION
-    # El canje enviado es del dia anterior a la jornada (DESFASE_DIAS del back).
-    desfase_contenido = 1
+    # El canje enviado del dd-mm se carga en la jornada de ese dia (como los HA).
+    desfase_contenido = 0
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
@@ -215,6 +218,20 @@ class PMRD8000Parser(Parser):
                     result.errors.append(RecordError(n, "VALOR_IVA", "VALOR_INVALIDO", "VLR.IVA no numerico",
                                                      numeros[0].group()))
                 ultima = None
+                continue
+            # El formulario de produccion imprime renglones vacios con solo
+            # VLR.IVA (0.00) despues de cada fila: son espacios del formulario,
+            # no filas. Un IVA distinto de cero sin fila si es un error.
+            if (ultima is None and not etiqueta and len(numeros) == 1
+                    and abs(numeros[0].end() - fin_iva) <= 6):
+                try:
+                    vacio = _decimal(numeros[0].group()) == 0
+                except InvalidOperation:
+                    vacio = False
+                if not vacio:
+                    result.errors.append(RecordError(n, "VALOR_IVA", "IVA_SIN_FILA",
+                                                     "VLR.IVA sin fila de valores a la que pertenezca",
+                                                     numeros[0].group()))
                 continue
             if not numeros:
                 _concepto_sin_importes()

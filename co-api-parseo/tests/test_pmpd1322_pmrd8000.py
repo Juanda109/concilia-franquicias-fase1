@@ -285,7 +285,16 @@ def test_archivo_vacio(tmp_path, parser):
 def test_binario_con_nul_es_header_invalido(tmp_path, parser):
     p = tmp_path / "x.TXT"
     p.write_bytes(b"abc\x00def")
-    assert [e.codigo for e in parser.parse(p).errors] == ["HEADER_INVALIDO"]
+    errores = parser.parse(p).errors
+    assert [e.codigo for e in errores] == ["HEADER_INVALIDO"]
+    assert "\x00" not in errores[0].mensaje + (errores[0].valor_origen or "")
+
+
+@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()])
+def test_archivo_solo_nul_es_vacio(tmp_path, parser):
+    p = tmp_path / "x.TXT"
+    p.write_bytes(b"\x00" * 50 + b"\r\n" + b" \x00" * 10)
+    assert [e.codigo for e in parser.parse(p).errors] == ["ARCHIVO_VACIO"]
 
 
 def test_texto_de_otro_insumo_es_un_solo_header_invalido(tmp_path):
@@ -437,15 +446,15 @@ def _pmrd_ok(tmp_path):
 
 def test_fecha_contenido_coincide_con_jornada_menos_desfase(tmp_path):
     r = _pmrd_ok(tmp_path)
-    validar_fecha_contenido(PMRD8000Parser(), r, "2026-11-13/PMRD8000/128_x.TXT")
+    validar_fecha_contenido(PMRD8000Parser(), r, "2026-11-12/PMRD8000/128_x.TXT")
     assert r.errors == [] and len(r.records) == 1
 
 
 def test_fecha_contenido_de_otra_jornada_es_error(tmp_path):
     r = _pmrd_ok(tmp_path)
-    validar_fecha_contenido(PMRD8000Parser(), r, "2026-11-20/PMRD8000/128_x.TXT")
+    validar_fecha_contenido(PMRD8000Parser(), r, "2026-11-13/PMRD8000/128_x.TXT")
     assert _codigos(r.errors) == ["FECHA_NO_COINCIDE_CON_ARCHIVO"] and r.records == []
-    assert "2026-11-12" in r.errors[0].mensaje and "2026-11-19" in r.errors[0].mensaje
+    assert "corresponde a 2026-11-12, no a 2026-11-13" in r.errors[0].mensaje
 
 
 def test_fecha_contenido_no_aplica_a_parsers_sin_desfase(tmp_path):
@@ -459,8 +468,69 @@ def test_huella(tmp_path):
     p = tmp_path / "a.txt"
     p.write_bytes(b"abc")
     assert sha256_archivo(p) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    assert version_parser(PMRD8000Parser()) == "PMRD8000:2"
+    assert version_parser(PMRD8000Parser()) == "PMRD8000:3"
     assert fecha_jornada("2026-11-13/PMRD8000/1_x.TXT") == "2026-11-13" and fecha_jornada("x/y") is None
     assert diagnostico_duplicado(None) is None
     d = diagnostico_duplicado((128, "2026-11-13"))
     assert d.codigo == "ARCHIVO_DUPLICADO" and "2026-11-13" in d.mensaje
+
+
+# ------------------------------- formato de produccion (carpeta 1130, COBP...)
+
+COLS_5435 = COLS_5434
+
+
+def test_5435_incidencias_redeban(tmp_path):
+    """MPLS5435: mismo layout que el 5434, FECHA 00-00-0000, sin oficina y el
+    NUMERO como "0000001" desde la columna 2 (bajo el guion del encabezado)."""
+    cab = cabecera("MPLS5435", "LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS", 46, COLS_5435, fecha="00-00-0000")
+    cab[2] = L("0").en(3, "OFICINA:")
+    p = escribir(tmp_path, cab + [
+        L("0").en(2, "0000001").en(17, "175334985803").en(44, "05").en(51, "DE BAJA").en(63, "4924894755793776")
+        .en(91, "2026-11-27").fin(124, "12,900.00").en(128, "00"),
+        L("0").en(17, "DLO*GOOGLE GOOGLEONE 2"),
+    ])
+    r = PMPD1322RedebanParser().parse(p)
+    assert r.errors == [] and _codigos(r.diagnosticos) == ["FECHA_LISTADO_NULA"]
+    (x,) = r.records
+    assert (x["programa"], x["numero"], x["numero_referencia"]) == ("MPLS5435", "0000001", "175334985803")
+    assert (x["codigo_incidencia"], x["razon"], x["oficina"], x["fecha_listado"]) == ("05", "DE BAJA", None, None)
+    assert x["numero_tarjeta"] == "492489******3776" and x["fecha_operacion"] == "2026-11-27"
+    assert x["importe"] == Decimal("12900.00") and x["codigo_mo"] == "00"
+    assert x["descripcion"] == "DLO*GOOGLE GOOGLEONE 2"
+    assert "4924894755793776" not in str(r.records)
+
+
+def test_5435_no_es_insumo_incidencias(tmp_path):
+    p = escribir(tmp_path, cabecera("MPLS5435", "LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS", 46, COLS_5435))
+    assert _codigos(PMPD1322Parser().parse(p).errors) == ["HEADER_INVALIDO"]
+
+
+def test_pmrd8000_produccion_con_nul_e_iva_sueltos(tmp_path):
+    """Spool de produccion: renglones del formulario rellenos con NUL y un
+    VLR.IVA 0.00 suelto en cada renglon libre despues de la fila."""
+    nul = L(" ").en(2, "#" * 56).fin(76, "0.00").en(77, "#" * 57)
+    iva = L(" ").fin(76, "0.00")
+    p = _pmrd(tmp_path, [L("0").en(2, "A D Q U I R I E N T E   V I S A"), L(" "), nul,
+                         L(" ").en(3, "ORIGINAL PAGOS"),
+                         *valores(" ", "", "529", "989,142,139.00", "989,142,139.00", "989,142,139.00"),
+                         iva, iva, iva,
+                         *valores("0", " T O T A L", "", "-989,142,139.00", "-989,142,139.00", "-989,142,139.00"),
+                         L("0").en(2, "E M I S O R  T C"), L(" ").en(3, "DEVOLUCION VENTAS"),
+                         *valores(" ", "", "7", "4,698,079.00", "4,698,079.00", "4,674,970.00"), iva,
+                         *valores("0", " T O T A L", "", "-4,698,079.00", "-4,698,079.00", "-4,674,970.00")])
+    p.write_bytes(p.read_bytes().replace(b"#", b"\x00"))
+    assert b"\x00" in p.read_bytes()
+    r = PMRD8000Parser().parse(p)
+    assert r.errors == [] and r.diagnosticos == []
+    assert [(x["seccion"], x["detalle"]) for x in r.records] == [
+        ("ADQUIRIENTE VISA", "ORIGINAL PAGOS"), ("ADQUIRIENTE VISA", "TOTAL"),
+        ("EMISOR TC", "DEVOLUCION VENTAS"), ("EMISOR TC", "TOTAL")]
+    assert r.records[0]["numero_registros"] == 529
+
+
+def test_pmrd8000_iva_suelto_distinto_de_cero_es_error(tmp_path):
+    p = _pmrd(tmp_path, [L("0").en(2, "E M I S O R   T D"),
+                         *valores("0", "T O T A L", "", "0.00", "0.00", "0.00"), L(" ").fin(76, "15.00")])
+    r = PMRD8000Parser().parse(p)
+    assert _codigos(r.errors) == ["IVA_SIN_FILA"] and r.records == []

@@ -22,8 +22,14 @@ Programas conocidos:
   MPLS5431  CONSISTENCIA: RECIBIDAS NO ENCONTRADAS
   MPLS5432  CONSISTENCIA: ENCONTRADAS CON MONTO DIFERENTE
   MPLS5433  (errores en reversos, encabezado aun sin muestra real)
+  MPLS5435  LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS, variante Redeban
+            (mismo layout que el 5434, FECHA: 00-00-0000 y sin oficina;
+            muestra real COBP...MPLC5435.D1261130.TXT)
                                         -> insumo PMPD1322_REDEBAN
                                            (INCID-REDEBAN-2)
+
+En produccion los archivos llegan como COBP.MP.FISD1.MPD1322.MPLC543x.
+D1AAMMDD.TXT (antes COBD...).
 
 Las columnas de detalle no se leen por posiciones fijas sino a partir del
 encabezado de columnas de cada pagina: cada texto de la linea se asigna a la
@@ -57,7 +63,7 @@ from app.parsers.base import Parser
 
 ANCHO = 133
 PROGRAMAS_INCIDENCIAS = ("MPLS5434",)
-PROGRAMAS_REDEBAN = ("MPLS5431", "MPLS5432", "MPLS5433")
+PROGRAMAS_REDEBAN = ("MPLS5431", "MPLS5432", "MPLS5433", "MPLS5435")
 
 # Titulo de columna (sin guiones de relleno) -> campo del registro.
 CAMPOS = {
@@ -118,9 +124,18 @@ def _columnas(cuerpo: str):
     el inicio de la siguiente columna (la ultima llega al final de linea)."""
     titulos = [(m.start(), m.group()) for m in _RE_TEXTO.finditer(cuerpo)]
     cols = []
+    ini_guion = None
     for i, (ini, titulo) in enumerate(titulos):
         fin = titulos[i + 1][0] if i + 1 < len(titulos) else ANCHO
         limpio = titulo.lstrip("- ").strip()
+        if not limpio:
+            # Un titulo que es solo guiones (" -   NUMERO" del 5434/5435) no es
+            # columna: su espacio es de la siguiente. En el 5435 el NUMERO
+            # viene como "0000001" desde la columna 2, bajo ese guion.
+            ini_guion = ini if ini_guion is None else ini_guion
+            continue
+        if ini_guion is not None:
+            ini, ini_guion = ini_guion, None
         cols.append((ini, fin, CAMPOS.get(limpio), limpio))
     return cols
 
@@ -287,7 +302,7 @@ def _controles_fecha(cabeceras, controles):
     controles.append({"codigo": "FECHA_LISTADO", "obtenido": fechas[0] if len(fechas) == 1 else fechas or None})
 
 
-VERSION = "2"
+VERSION = "3"
 
 
 def _convertir(inc, errores):
@@ -352,7 +367,8 @@ class PMPD1322Parser(Parser):
 
 
 class PMPD1322RedebanParser(Parser):
-    """INCID-REDEBAN-2: listados de consistencia MPLS5431/5432/5433 ->
+    """INCID-REDEBAN-2: listados MPLS5431/5432/5433 (consistencia) y MPLS5435
+    (incidencias Redeban, con tarjeta, fecha, importe y COD M/O) ->
     CON_PMPD1322_CONSISTENCIA (una fila por incidencia)."""
     tipo_insumo = "PMPD1322_REDEBAN"
     version = VERSION
@@ -383,6 +399,9 @@ class PMPD1322RedebanParser(Parser):
                 "codigo_solicitud": inc.get("codigo_solicitud"), "motivo_razon": inc.get("motivo_razon"),
                 "numero_chargeback": inc.get("numero_chargeback"),
                 "importe_actual": inc.get("importe_actual"), "importe_incoming": inc.get("importe_incoming"),
+                "numero_tarjeta": enmascarar_tarjeta(inc.get("numero_tarjeta")) or None,
+                "fecha_operacion": inc.get("fecha_operacion"), "importe": inc.get("importe"),
+                "codigo_mo": inc.get("codigo_mo"),
                 "descripcion": inc.get("descripcion"), "linea_original": inc["linea_original"],
             })
         result.controls.append({"codigo": "TOTAL_INCIDENCIAS", "obtenido": len(result.records)})
