@@ -10,7 +10,6 @@ from app.parsers.ha22 import HA22Parser
 from app.parsers.ha26 import HA26Parser
 from app.parsers.ha32 import HA32Parser
 from app.parsers.pmd import PMDParser
-from app.parsers.mep import MEPParser
 from app.parsers.vss import VSSParser
 from app.parsers.iss import ISSParser
 from app.parsers.carta_compensacion import CartaCompensacionParser
@@ -27,7 +26,6 @@ def run():
             Path("/mnt/data/PMDDetalleTransacciones20260702(1).xlsx"),
             5,
         ),
-        (MEPParser(), Path("/mnt/data/MEP(1).xlsx"), 2),
         (VSSParser(), Path("/mnt/data/VSS BBVA 02 JULIO.txt"), 13),
         (
             ISSParser(),
