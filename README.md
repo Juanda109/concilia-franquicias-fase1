@@ -6,7 +6,7 @@ Este repositorio consolida los componentes vigentes de Fase 1 en una sola raíz 
 - 12 archivos esperados/procesables.
 - CAIT fuera de Fase 1.
 - 21 tablas activas: 8 transversales + 13 de resultado.
-- 10 mappings prioritarios: HA22, HA26, HA32, CAET, CANT, DEPO, Carta CEI 240A, PMD, MEP y VSS.
+- 9 mappings prioritarios: HA22, HA26, HA32, CAET, CANT, DEPO, Carta CEI 240A, PMD y VSS (el insumo MEP se retiró: no se usa).
 - PMPD1322 y PMRD8000 siguen visibles, esperados y participantes de KPI; su parser detallado se desarrolla al final.
 - Orquestación funcional: Control-M Local Colombia -> Hub Linux -> SFTP puerto 22 -> MinIO/OKD.
 

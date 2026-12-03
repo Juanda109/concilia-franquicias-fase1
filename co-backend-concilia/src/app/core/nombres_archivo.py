@@ -10,8 +10,8 @@ from datetime import date, timedelta
 # año: el año se toma de la fecha contable de la jornada, ver
 # validar_nombre) o 'DDMMMAA' (día + mes abreviado en español o inglés +
 # año de 2 cifras, ej. 10NOV26).
-# Tipos sin regla aquí (MEP) no tienen estructura de nombre confirmada
-# todavía: no se valida nada para ellos.
+# Un tipo sin regla aquí no tiene estructura de nombre confirmada: no se
+# valida nada para él.
 _MESES_ES={'ENERO':1,'FEBRERO':2,'MARZO':3,'ABRIL':4,'MAYO':5,'JUNIO':6,
  'JULIO':7,'AGOSTO':8,'SEPTIEMBRE':9,'OCTUBRE':10,'NOVIEMBRE':11,'DICIEMBRE':12}
 _MESES_ABREV={'ENE':1,'JAN':1,'FEB':2,'MAR':3,'ABR':4,'APR':4,'MAY':5,'JUN':6,'JUL':7,

@@ -25,7 +25,7 @@ def test_formato_esperado():
     texto = formato_esperado("VSS")
     assert "VSS BBVA DDMMMAA.txt" in texto and "VSS BBVA 10 NOVIEMBRE.txt" in texto
     assert "DESCARHA22_FAAMMDD.TXT" in formato_esperado("HA22")
-    assert formato_esperado("MEP") is None
+    assert formato_esperado("OTRO") is None
 
 
 def test_iss_acepta_uno_o_dos_espacios():
@@ -35,7 +35,7 @@ def test_iss_acepta_uno_o_dos_espacios():
 
 
 def test_tipos_sin_regla_no_validan():
-    assert validar_nombre("MEP", "cualquier cosa.xls") == (False, True, None)
+    assert validar_nombre("OTRO", "cualquier cosa.xls") == (False, True, None)
 
 
 def test_pmd_y_vss_esperan_el_dia_anterior():
@@ -45,7 +45,7 @@ def test_pmd_y_vss_esperan_el_dia_anterior():
     assert fecha_esperada_archivo("PMD", "2026-12-01") == "2026-11-30"
     assert fecha_esperada_archivo("VSS", "2027-01-01") == "2026-12-31"
     # el resto de insumos sigue con la fecha de la jornada
-    for tipo in ["HA22", "HA26", "HA32", "CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "ISS", "MEP"]:
+    for tipo in ["HA22", "HA26", "HA32", "CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "ISS"]:
         assert fecha_esperada_archivo(tipo, "2026-11-11") == "2026-11-11"
 
 
