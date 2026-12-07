@@ -1199,6 +1199,7 @@ function renderReporteUnificado() {
       </div>
     </div>
     ${trmCardHtml()}
+    <div id="reconAvisosCobertura"></div>
     <div id="reconVistaPlantilla"></div>
     <div class="card" style="padding:0" data-solo-resumida><div class="tableScroll"><table class="reconTable"><thead id="reconHead"></thead><tbody id="reconBody"></tbody></table></div></div>
     <p class="filterHint" data-solo-resumida>VL Total: valor de origen de la franquicia (Credibanco: total del concepto; Redeban: neto PMD; Visa: valor esperado del asiento). Valor intercambio: valor de la franquicia que compara la regla Credibanco. Subrayado: la fuente Host que se compara para esa cuenta; HA22, HA26 y HA32 no se suman entre sí. —: no disponible / sin movimientos Host. Total rechazos: sin fuente calculada todavía.</p>
@@ -1230,6 +1231,8 @@ function renderTablaResultado() {
     b.setAttribute('aria-pressed', String(activa));
   });
   const esPlantilla = vistaResultado === 'plantilla';
+  const avisos = el('reconAvisosCobertura');
+  if (avisos) avisos.innerHTML = avisoCoberturaHtml();
   document.querySelectorAll('#reconResultados [data-solo-resumida]').forEach((x) => { x.hidden = esPlantilla; });
   const plantilla = el('reconVistaPlantilla');
   if (plantilla) {
@@ -1953,14 +1956,31 @@ function seccionRechazosG65(g) {
     </div>`;
 }
 
+// Cobertura de carga de los tres cierres (Credibanco, Redeban, VISA): un archivo
+// con filas guardadas distintas de TOTAL_REGISTROS no se usa en ningún cálculo.
+function avisoCoberturaHtml() {
+  const fuentes = [
+    ['Credibanco', ultimoCierreCredibanco?.plantilla_maestra?.cobertura],
+    ['Redeban', ultimoCierreRedeban?.cobertura],
+    ['Visa', ultimaConciliacionVisa?.cobertura],
+  ];
+  const vistos = new Map();
+  for (const [franquicia, cob] of fuentes) {
+    for (const a of (cob?.archivos || []).filter((x) => !x.completa)) {
+      const previo = vistos.get(a.id_archivo);
+      if (previo) previo.franquicias.add(franquicia);
+      else vistos.set(a.id_archivo, { ...a, franquicias: new Set([franquicia]) });
+    }
+  }
+  if (!vistos.size) return '';
+  const det = [...vistos.values()].map((a) => `<li><b>${esc(a.insumo)}</b> · archivo ${Number(a.id_archivo)}: ${a.persistidos ?? '—'} filas guardadas de ${a.declarados ?? '—'} registros leídos <small class="muted">(${esc([...a.franquicias].join(', '))})</small></li>`).join('');
+  return `<div class="alert section"><b>Carga incompleta: estos archivos no se usan en la conciliación hasta reprocesarlos.</b>
+    <ul style="margin:6px 0 0 18px">${det}</ul>
+    <small class="muted">Un total parcial se vería igual que uno completo, por eso el sistema no lo muestra.</small></div>`;
+}
+
 function avisosPlantillaHtml(p) {
   const avisos = [];
-  const cob = p.cobertura;
-  if (cob && !cob.completa) {
-    const det = (cob.archivos || []).filter((a) => !a.completa)
-      .map((a) => `${esc(a.insumo)} (archivo ${Number(a.id_archivo)}: ${a.persistidos ?? '—'} de ${a.declarados ?? '—'} registros)`).join(', ');
-    avisos.push(`<div class="alert"><b>Carga incompleta.</b> ${det}. Esos insumos no se usan en la plantilla hasta reprocesarlos; un total parcial se vería igual que uno completo.</div>`);
-  }
   const c = p.control_pmrd8000;
   if (c && c.secciones?.length) {
     const filas = c.secciones.map((s) => `<tr><td>${esc(s.seccion)}</td><td class="num">${s.registros ?? '—'}</td><td class="num">${money(s.valor_total)}</td>

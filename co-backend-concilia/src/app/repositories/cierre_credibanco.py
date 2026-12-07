@@ -12,17 +12,11 @@ import json
 from pathlib import Path
 
 from app.core.cierre_credibanco_v67 import construir_cierre
+from app.repositories.cobertura import leer_cobertura
 
 TIPOS = ("CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "HA22", "HA26", "HA32")
 # Listados Host batch que alimentan G65 (MPLS5434) y el control MRLS7801.
 TIPOS_BATCH = ("PMPD1322", "PMRD8000")
-# Tabla de detalle de cada insumo: una fila por registro del parseo (COUNT(*) = TOTAL_REGISTROS).
-TABLA_DETALLE = {
-    "CAET": "CON_CANJE_RESULTADO", "CANT": "CON_CANT_RESULTADO", "DEPO": "CON_DEPOSITO_RESULTADO",
-    "CARTA_COMPENSACION": "CON_CARTA_COMP_RESULTADO", "HA22": "CON_HA22_RESULTADO",
-    "HA26": "CON_HA26_RESULTADO", "HA32": "CON_HA32_RESULTADO",
-    "PMPD1322": "CON_PMPD1322_OPERACION", "PMRD8000": "CON_PMRD8000_RESULTADO",
-}
 ESTADO_PROCESAMIENTO_OK = "Procesado"
 
 _CATALOGO_RUTA = Path(__file__).resolve().parents[1] / "catalogos" / "cierre_credibanco_v67.json"
@@ -67,13 +61,10 @@ class CierreCredibancoRepository:
                 ok = [f for f in todas if f["tipo_archivo"] == t and f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK]
                 if len(ok) == 1:
                     batch[t] = ok[0]
-            cobertura = []
+            procesados: dict[str, list[int]] = {}
             for f in [f for f in filas_archivo if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK] + list(batch.values()):
-                # TABLA_DETALLE es una constante del modulo, nunca entrada del usuario.
-                cur.execute(f"SELECT COUNT(*)::bigint AS n FROM {TABLA_DETALLE[f['tipo_archivo']]} WHERE id_archivo=%s",
-                            (f["id_archivo"],))
-                cobertura.append({"insumo": f["tipo_archivo"], "id_archivo": f["id_archivo"],
-                                  "declarados": f["total_registros"], "persistidos": cur.fetchone()["n"]})
+                procesados.setdefault(f["tipo_archivo"], []).append(f["id_archivo"])
+            cobertura = leer_cobertura(self.conn, procesados)["archivos"]
             incidencias_pmpd1322 = pmrd8000 = None
             if "PMPD1322" in batch:
                 cur.execute(

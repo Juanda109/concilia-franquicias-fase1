@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from app.core.cuadre_redeban_estructura import SIN_CUENTA, construir_cuadre_redeban
+from app.repositories.cobertura import leer_cobertura, quitar_incompletos
 
 _CATALOGOS = Path(__file__).resolve().parents[1] / "catalogos"
 
@@ -76,6 +77,9 @@ class CierreRedebanRepository:
             archivos: dict[str, list[int]] = {}
             for f in cur.fetchall():
                 archivos.setdefault(f["tipo"], []).append(f["id_archivo"])
+            # Una carga incompleta (filas != TOTAL_REGISTROS) no entra al cuadre.
+            cobertura = leer_cobertura(self.conn, archivos)
+            quitar_incompletos(archivos, cobertura)
 
             pmd_filas: list[dict] = []
             if archivos.get("PMD"):
@@ -119,7 +123,7 @@ class CierreRedebanRepository:
                 cur.execute(SQL_HOST_POR_CUENTA, {"ids": ids_host, "cuentas": cuentas})
                 host_filas = cur.fetchall()
 
-        return construir_cuadre_redeban(
+        resultado = construir_cuadre_redeban(
             jornada=jornada,
             catalogo=estructura,
             pmd_filas=pmd_filas,
@@ -127,3 +131,5 @@ class CierreRedebanRepository:
             fuentes_procesadas=[t for t in ("HA22", "HA26", "HA32") if archivos.get(t)],
             inventario_host=_cargar_inventario_host(),
         )
+        resultado["cobertura"] = cobertura
+        return resultado
