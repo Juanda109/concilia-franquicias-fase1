@@ -26,10 +26,12 @@ def validar_meta_vss(id_jornada, fecha, filas):
     if len(filas) != 1:
         raise ValueError('VSS vigente ausente o ambiguo')
     a = filas[0]
-    if (a.get('id_jornada') != id_jornada or str(a.get('fecha_contable')) != str(fecha)
+    if (type(id_jornada) is not int or id_jornada <= 0 or type(a.get('id_jornada')) is not int
+            or a.get('id_jornada') != id_jornada or str(a.get('fecha_contable')) != str(fecha)
             or str(a.get('fecha_archivo')) != str(fecha) or a.get('tipo_archivo') != 'VSS'
             or type(a.get('id_archivo')) is not int or a['id_archivo'] <= 0
             or a.get('estado_insumo') != 'PROCESADO' or a.get('estado_archivo') != 'PROCESADO'
+            or type(a.get('vigentes')) is not int or type(a.get('vigente_del_archivo')) is not int
             or a.get('vigentes') != 1 or a.get('vigente_del_archivo') != 1
             or type(a.get('total_registros')) is not int or a['total_registros'] <= 0
             or not a.get('correlation_id')):
@@ -79,11 +81,11 @@ def _indexar(filas, clave):
 def validar_detalle_vss(a, registros, persistidos):
     """Contraste literal F1, no prueba de paridad monetaria F2."""
     orig, pg = _indexar(registros, 'numero_linea'), _indexar(persistidos, 'linea_origen')
-    if len(orig) != a['total_registros'] or orig.keys() != pg.keys():
+    if not orig or type(a['total_registros']) is not int or len(orig) != a['total_registros'] or orig.keys() != pg.keys():
         raise ValueError('Cobertura VSS original/detalle incompleta')
     for n, r in orig.items():
         p = pg[n]
-        if (p.get('id_archivo') != a['id_archivo'] or str(p.get('fecha_contable')) != str(a['fecha_contable'])
+        if (type(p.get('id_archivo')) is not int or p.get('id_archivo') != a['id_archivo'] or str(p.get('fecha_contable')) != str(a['fecha_contable'])
                 or p.get('correlation_id') != a['correlation_id']):
             raise ValueError(f'Identidad VSS distinta en linea {n}')
         for campo in CAMPOS_VSS:
@@ -91,7 +93,7 @@ def validar_detalle_vss(a, registros, persistidos):
             if campo == 'valores':
                 # F1 serializa cada Decimal como texto JSONB, sin floats.
                 v = [str(x) if x is not None else None for x in v]
-            if campo not in p or p[campo] != v:
+            if campo not in p or type(p[campo]) is not type(v) or p[campo] != v:
                 raise ValueError(f'Detalle VSS distinto en linea {n}: {campo}')
     return dict(estado='PARIDAD_INTERNA_F1_NO_HOMOLOGADA', id_archivo=a['id_archivo'],
                 checksum_sha256=a['checksum_sha256'], filas_coincidentes=len(orig),
@@ -99,7 +101,8 @@ def validar_detalle_vss(a, registros, persistidos):
 
 
 def confirmar_trm(id_jornada, fecha, estado):
-    if (estado.get('id_jornada') != id_jornada or str(estado.get('fecha_contable')) != str(fecha)):
+    if (type(id_jornada) is not int or id_jornada <= 0 or type(estado.get('id_jornada')) is not int
+            or estado.get('id_jornada') != id_jornada or str(estado.get('fecha_contable')) != str(fecha)):
         raise ValueError('Jornada TRM inconsistente')
     if estado.get('estado') == 'SIN_TRM_CONFIRMADA' and estado.get('trm') is None:
         return None

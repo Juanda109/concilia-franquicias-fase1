@@ -4,6 +4,7 @@ Consulta PostgreSQL sin modificar datos.
 """
 
 import re
+from app.services.fase2.motor_pmd_inc58 import decimal_exacto, normalizar_nivel
 
 
 def connection():
@@ -26,6 +27,13 @@ CAMPOS = (
 
 
 def normalizar(fila):
+    producto = fila["producto_servicio"]
+    if not isinstance(producto, str) or not producto.strip():
+        raise ValueError("Producto PMD invalido")
+    if type(fila["es_control"]) is not bool or fila["es_control"] != producto.strip().upper().startswith("TOTAL PRODUCTOS PMD"):
+        raise ValueError("Indicador de control PMD incompatible")
+    if not isinstance(fila["nivel"], str) or normalizar_nivel(fila["nivel"]) != fila["nivel"]:
+        raise ValueError("Nivel PMD invalido")
     resultado = {
         "id_archivo": fila["id_archivo"],
         "numero_linea": fila["linea_origen"],
@@ -35,7 +43,12 @@ def normalizar(fila):
     }
 
     for campo in CAMPOS:
-        resultado[campo] = fila[campo.lower()]
+        valor = fila[campo.lower()]
+        if valor is not None:
+            d = decimal_exacto(valor)
+            if campo.endswith("_CANTIDAD") and (d < 0 or d != d.to_integral_value()):
+                raise ValueError("Cantidad PMD invalida")
+        resultado[campo] = valor
 
     return resultado
 
@@ -126,7 +139,10 @@ def leer_jornada(id_jornada):
             )
 
             return [
-                normalizar(fila)
+                dict(normalizar(fila), id_jornada=id_jornada,
+                     fecha_contable=str(fecha_jornada),
+                     checksum_sha256=archivo["checksum_sha256"].strip().lower(),
+                     total_registros_declarados=archivo["total_registros"])
                 for fila in filas_crudas
             ]
 

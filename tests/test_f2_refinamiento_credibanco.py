@@ -108,6 +108,7 @@ def informe():
     r=regla('G58');c=regla('F75')
     return {'id_jornada':1,'fecha_contable':'2026-10-01','certificado':False,
             'insumos':[{'insumo':t,'estado':'PROCESADO_FECHA_VALIDADA'} for t in ('CAET','CANT')],
+            'control_cobertura_canje': {'completa': True},
             'totales_diagnosticos':[{'A':r['concepto'],'B':9,'C':'123','D':'456','archivos':[1,2]}],
             'totales_diagnosticos_comisiones':[{'A':c['concepto'],'B':4,'total_comision':'7','archivos':[1,2]}]}
 

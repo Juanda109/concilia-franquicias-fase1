@@ -177,8 +177,11 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
     totales = informe_v67.get("totales_diagnosticos") or []
     comisiones = informe_v67.get("totales_diagnosticos_comisiones") or []
     insumos = informe_v67.get('insumos') or []
-    cobertura_canje = (all(sum(i.get('insumo') == t and i.get('estado') == 'PROCESADO_FECHA_VALIDADA' for i in insumos) == 1 for t in ('CAET','CANT'))
-                       and not any(p.get('codigo') == 'CANJE_FILA_INCONSISTENTE' for p in informe_v67.get('pendientes', [])))
+    control_cobertura = informe_v67.get('control_cobertura_canje') or {}
+    cobertura_canje = (control_cobertura.get('completa') is True
+                       and all(sum(i.get('insumo') == t and i.get('estado') == 'PROCESADO_FECHA_VALIDADA' for i in insumos) == 1 for t in ('CAET','CANT'))
+                       and not any(p.get('codigo') in ('CANJE_FILA_INCONSISTENTE', 'CANJE_COBERTURA_REGISTROS_INCONSISTENTE') for p in informe_v67.get('pendientes', [])))
+    totales_880 = informe_v67.get('totales_diagnosticos_cuenta_880') or []
     host_grupos = informe_v67.get("host_por_cuenta_y_fuente") or []
 
     cuentas_objetivo = {str(r.get("cuenta") or "") for r in reglas}
@@ -189,8 +192,27 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
     filas = []
     for regla in reglas:
         cuenta = str(regla.get("cuenta") or "")
-        proyeccion = proyectar_medida_actual(regla, totales, comisiones, cobertura=cobertura_canje)
-        origen = _totales_origen_por_concepto(regla, totales) if proyeccion and proyeccion['familia'] == 'CUENTA' else dict(cantidad_operaciones=None, vl_total=None, vl_interc=None)
+        es_regalo = cuenta == '299095880' and regla['fila'] in (84, 85)
+        # CUENTA_880 puede coexistir con CUENTA en la misma fila F1.
+        # Hasta homologar la poblacion, solo exponer evidencia separada:
+        # no alimentar subtotales ni inferir una reversion por TX.
+        proyeccion = proyectar_medida_actual(regla, [] if es_regalo else totales,
+                                            comisiones, cobertura=cobertura_canje)
+        if es_regalo and proyeccion:
+            evidencia = buscar_concepto_exacto(regla['concepto'], totales_880)
+            proyeccion['evidencia_cuenta_880'] = {
+                'familia': 'CUENTA_880', 'concepto': regla['concepto'],
+                'cantidad': evidencia.get('B') if evidencia else None,
+                'valor_base': evidencia.get('D') if evidencia else None,
+                'vl_interc': evidencia.get('C') if evidencia else None,
+                'archivos': list(evidencia.get('archivos', [])) if evidencia else [],
+                'cobertura_archivos': cobertura_canje, 'certificado': False}
+            if evidencia:
+                proyeccion['estado'] = ('PENDIENTE_HOMOLOGACION_CUENTA_880' if cobertura_canje
+                                        else 'PENDIENTE_COBERTURA_CAET_CANT')
+        origen = (_totales_origen_por_concepto(regla, totales)
+                  if cobertura_canje and not es_regalo and proyeccion and proyeccion['familia'] == 'CUENTA'
+                  else dict(cantidad_operaciones=None, vl_total=None, vl_interc=None))
         valor_origen = proyeccion['valor_proyectado'] if proyeccion else None
         unidad_origen = (proyeccion['unidad'] if valor_origen is not None else proyeccion['estado']) if proyeccion else 'REGLA_FILA_NO_SOPORTADA'
         hosts = host_por_cuenta.get(cuenta, {})
@@ -220,7 +242,9 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
             "certificable": False,
         })
 
-    depo = informe_v67.get("depo_agregados_crudos") or []
+    cobertura_depo = informe_v67.get('control_cobertura_depo')
+    depo_bloqueado = cobertura_depo is not None and cobertura_depo.get('completa') is not True
+    depo = [] if depo_bloqueado else (informe_v67.get("depo_agregados_crudos") or [])
     for concepto, cuenta in (
         ("017-VR. DEPOSITOS ELECTRONICOS NAL CONSIGNADOS", "196095001838"),
         ("017-VR. DEPOSITOS ELECTRONICOS INTERNACIONAL CONSIGNADOS", "196095001839"),
@@ -228,7 +252,7 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
         grupos = [d for d in depo if str(d.get("concepto")) == concepto]
         valor_total = None
         valor_intercambio = None
-        cantidad = 0
+        cantidad = None if depo_bloqueado else 0
         if grupos:
             vals_total = [_decimal(g.get("valor_total_crudo")) for g in grupos]
             if all(v is not None for v in vals_total) and all(g.get('valores_invalidos', 0) == 0 for g in grupos):
@@ -267,7 +291,8 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
             "total_host_homologado": None,
             "diferencia_homologada": None,
             "estado_conciliacion": "PENDIENTE_HOMOLOGACION",
-            "motivo": "Clasificacion nacional/internacional y homologacion Host pendientes.",
+            "motivo": ("Cobertura persistida DEPO incompleta." if depo_bloqueado else
+                       "Clasificacion nacional/internacional y homologacion Host pendientes."),
             "certificable": False,
         })
 
@@ -378,6 +403,8 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
             "diferencia_homologada", "estado_conciliacion", "motivo", "certificable",
         ],
         "filas": filas,
+        "control_cobertura_canje": control_cobertura,
+        **({'control_cobertura_depo': cobertura_depo} if cobertura_depo is not None else {}),
         "visa_cuentas_origen_v7": informe_v67.get("visa_cuentas_origen_v7", []),
         "resumen": resumen,
         "fuentes_host": informe_v67.get("host_por_cuenta_y_fuente", []),

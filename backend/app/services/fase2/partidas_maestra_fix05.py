@@ -13,7 +13,9 @@ from app.services.fase2.integracion_depo_inc56i import (
 from app.services.fase2.formulas_credibanco_inc45 import verificar_catalogo
 from app.services.fase2.carta_maestra_inc021 import proyectar as proyectar_carta
 from app.services.fase2.depo_maestra_inc021 import proyectar as proyectar_depo
+from app.services.fase2.dependencias_maestra_inc021 import construir as dependencias_inc021
 from app.services.fase2.redeban_maestra_inc68 import preparar as preparar_redeban
+from app.services.fase2.trazabilidad_pmd_fix07 import preparar as preparar_pmd
 
 from app.services.fase2.visa_maestra_inc020 import preparar as preparar_visa
 
@@ -127,6 +129,10 @@ def construir(data, catalogo=CATALOGO, inc44=INC44):
     for p in cat['filas']:
         if p.get('tipo')=='CUENTA' and p.get('cuenta') in ids:por[p['cuenta']].append(p)
     if len({p['fila'] for ps in por.values() for p in ps})!=sum(map(len,por.values())):raise ValueError('Fila de plantilla duplicada')
+    pmd = preparar_pmd(data.get('evidencia_v12',{}).get('pmd_fix07'),data['id_jornada'],data['fecha_contable'])
+    traza_pmd = pmd.get('trazabilidad') if pmd else None
+    trazas = {r['fila_excel']:r for r in traza_pmd['detalle']} if traza_pmd else {}
+    reusos = {n for r in traza_pmd['operandos_reutilizados'] for n in r['filas']} if traza_pmd else set()
     partidas=[]; resumen=[]; redeban=[]; sin_partida=[]; host_depo=[]; carta_v6=[]
     for c in cs:
         cuenta=texto(c['cuenta']);ps=por[cuenta]; asignados=set(); conflictos=set()
@@ -167,6 +173,13 @@ def construir(data, catalogo=CATALOGO, inc44=INC44):
         # unique calculated rows are partial when the rest lack operands.
         keys=[(r['nivel'],r['categoria']) for r in rr]
         neto_pmd=(format(sum((Decimal(r['neto']) for r in rr),Decimal(0)),'f') if rr and all(all(k) for k in keys) and len(set(keys))==len(keys) else None)
+        if pmd is not None:
+            if not pmd['cobertura']['completa'] or any(r['fila_excel'] in reusos for r in rr):
+                neto_pmd = None
+            for r in rr:
+                t = trazas.get(r['fila_excel'])
+                if not t or (t['cuenta'],t['nivel'],t['categoria'],numero(t['neto'])) != (cuenta,r['nivel'],r['categoria'],r['neto']):
+                    raise ValueError('Neto INC64 sin traza PMD compatible')
         unico=no_asignados[0] if len(no_asignados)==1 else {}
         resumen.append(dict(cuenta=cuenta,descripcion=c.get('descripcion'),franquicia=c.get('franquicia'),valor_origen=unico.get('valor_origen'),intercambio=unico.get('intercambio'),fuente_origen=unico.get('fuente'),cantidad=unico.get('cantidad'),sin_partida=len(no_asignados),pmd_neto_parcial=neto_pmd,pmd_calculadas=len(rr),pmd_pendientes=len(red)-len(rr),host={f:{k:host(c,f,k) for k in ('debe','haber','neto')} for f in FUENTES},valor_homologado=numero(c.get('valor_franquicia')),diferencia_original=numero(c.get('diferencia_original')),diferencia_explicada=numero(c.get('diferencia_explicada')),diferencia_residual=numero(c.get('diferencia_residual')),estado=c.get('estado'),certificado=False))
     sumatorias=normalizar_sumifs_host(host_depo)
@@ -199,4 +212,5 @@ def construir(data, catalogo=CATALOGO, inc44=INC44):
     if any(c['cuenta'] not in ids for c in cruce['cuentas']):raise ValueError('Cuenta INC68 fuera del universo contable')
     visa=preparar_visa(data.get('evidencia_v12',{}).get('visa_inc020'),data['id_jornada'],data['fecha_contable'])
     if visa['host'] is not None and any(c['cuenta'] not in ids for c in visa['host']['cuentas_candidatas']):raise ValueError('Cuenta Visa fuera del universo contable')
-    return dict(visa_inc020=visa,redeban_inc68=cruce,carta_inc021=carta_inc021,depo_inc021=depo_inc021,version='V13.10-FIX05',id_jornada=data['id_jornada'],fecha_contable=data['fecha_contable'],certificado=False,partidas=partidas,resumen=resumen,totales=totales,redeban=redeban,depo=depo,sin_partida=sin_partida,carta_v6=carta_v6,estado_total_contable='PENDIENTE_HOMOLOGACION_Y_COBERTURA')
+    dependencias=dependencias_inc021(data,cat,carta_inc021,depo_inc021)
+    return dict(pmd_fix07=pmd,dependencias_inc021=dependencias,visa_inc020=visa,redeban_inc68=cruce,carta_inc021=carta_inc021,depo_inc021=depo_inc021,version='V13.10-FIX05',id_jornada=data['id_jornada'],fecha_contable=data['fecha_contable'],certificado=False,partidas=partidas,resumen=resumen,totales=totales,redeban=redeban,depo=depo,sin_partida=sin_partida,carta_v6=carta_v6,estado_total_contable='PENDIENTE_HOMOLOGACION_Y_COBERTURA')

@@ -73,11 +73,11 @@ def validar_meta_ss(id_jornada, fecha, filas):
 
 def validar_detalle_ss(a, registros, persistidos):
     orig, pg = _indexar(registros, 'numero_linea'), _indexar(persistidos, 'linea_origen')
-    if not orig or len(orig) != a['total_registros'] or orig.keys() != pg.keys():
+    if not orig or type(a['total_registros']) is not int or len(orig) != a['total_registros'] or orig.keys() != pg.keys():
         raise ValueError('Cobertura SS original/detalle incompleta')
     for n, r in orig.items():
         p = pg[n]
-        if (p.get('id_archivo') != a['id_archivo'] or _fecha(p.get('fecha_contable')) != _fecha(a['fecha_contable'])
+        if (type(p.get('id_archivo')) is not int or p.get('id_archivo') != a['id_archivo'] or _fecha(p.get('fecha_contable')) != _fecha(a['fecha_contable'])
                 or p.get('correlation_id') != a['correlation_id']):
             raise ValueError('Identidad SS distinta')
         for k in CAMPOS:
@@ -127,7 +127,7 @@ def resumir_ss(registros, *, id_jornada, fecha_contable, trm_confirmada=None):
     if trm_confirmada is not None:
         t = trm_confirmada
         if (t.get('estado')!='TRM_CONFIRMADA' or t.get('confirmada') is not True
-                or t.get('id_jornada')!=id_jornada or _fecha(t.get('fecha_referencia'))!=fecha
+                or type(t.get('id_jornada')) is not int or t.get('id_jornada')!=id_jornada or _fecha(t.get('fecha_referencia'))!=fecha
                 or type(t.get('version')) is not int or t['version']<=0):
             raise ValueError('TRM SS no confirmada para la jornada')
         tasa = validar_trm(t['trm_aplicada'])

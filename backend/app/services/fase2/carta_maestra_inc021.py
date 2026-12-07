@@ -1,6 +1,6 @@
 """Transport of existing Carta INC021 evidence; no accounting imputation or DB access."""
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 import re
 from app.services.fase2.reglas_plantilla_maestra import REGLAS_CARTA
 from app.services.fase2.carta_inc021 import VERSION, MAPA
@@ -9,6 +9,8 @@ CALCULADO = 'CALCULADO_LITERAL_NO_HOMOLOGADO'
 SIN_MOV = 'SIN_COINCIDENCIA_LITERAL_NO_ACREDITA_MOVIMIENTO'
 DERIVADO = 'CALCULADO_DERIVADO_NO_HOMOLOGADO'
 FORMULA_G95 = '=+IF(F95<0,F95*1,0)'
+# Literal SUM boundaries from PLANTILLA (2), SHA-256 of V13 catalog.
+RANGOS_SUBTOTALES = {'F42': (6, 41), 'G42': (6, 41), 'F56': (43, 55), 'G56': (43, 55)}
 
 
 def _decimal(v):
@@ -21,6 +23,71 @@ def _decimal(v):
     if not d.is_finite():
         raise ValueError('Importe Carta INC021 no finito')
     return d
+
+
+def _validar_coherencia_literal(filas):
+    """A single SUMIF criterion has the same source rows in every measure.
+
+    Match the existing extraction contract; do not infer accounting nature.
+    """
+    por = {r['celda']: r for r in filas}
+    grupos = {}
+    for celda, (criterios, _) in MAPA.items():
+        lineas = set(por[celda]['lineas_origen'])
+        if celda in ('G38', 'G39', 'G40', 'G41', 'F94', 'F95') and not lineas:
+            raise ValueError('Cobertura obligatoria Carta INC021: '+celda)
+        if criterios in grupos and grupos[criterios] != lineas:
+            raise ValueError('Lineas distintas para el mismo criterio Carta INC021: '+celda)
+        grupos[criterios] = lineas
+    usadas = set()
+    for lineas in grupos.values():
+        if usadas & lineas:
+            raise ValueError('Linea compartida por criterios distintos Carta INC021')
+        usadas.update(lineas)
+    for n, signo in (('50', 1), ('52', -1), ('55', 1)):
+        f, g = (_decimal(por[c+n]['valor']) for c in 'FG')
+        if f * signo < 0 or g * signo > 0:
+            raise ValueError('Signo literal Carta INC021 incompatible: '+n)
+        if f != 0 and g != 0:
+            raise ValueError('Dos lados no cero Carta INC021: '+n)
+
+
+def _subtotales(reglas):
+    """Partial Carta contributions, never a final accounting subtotal.
+
+    Keep every non-Carta cell in the range pending, including historical blanks
+    and constants: neither is an accredited zero for the current jornada.
+    """
+    por = {r['celda']: r for r in reglas}
+    resultado = []
+    for destino, (inicio, fin) in RANGOS_SUBTOTALES.items():
+        col = destino[0]
+        refs = [col+str(n) for n in range(inicio, fin+1)]
+        carta = [c for c in refs if c in REGLAS_CARTA]
+        presentes = [c for c in carta if c in por and por[c]['valor'] is not None]
+        pendientes = [c for c in carta if c not in presentes]
+        sin_mov = [c for c in presentes if por[c]['estado'] == SIN_MOV]
+        calculadas = [c for c in presentes if por[c]['estado'] == CALCULADO]
+        valor = None
+        if not carta:
+            estado = 'SIN_REGLAS_LITERAL_CARTA_EN_RANGO'
+        elif pendientes:
+            estado = 'PENDIENTE_EVIDENCIA_LITERAL_CARTA'
+        else:
+            importes = [_decimal(por[c]['valor']) for c in presentes]
+            # Preserve exact addition even for decimal strings with large scale.
+            with localcontext() as ctx:
+                ctx.prec = max(28, max(d.adjusted() for d in importes) - min(d.as_tuple().exponent for d in importes) + 3)
+                valor = format(sum(importes, Decimal(0)), 'f')
+            estado = ('APORTE_LITERAL_SIN_COINCIDENCIAS_NO_HOMOLOGADO' if not calculadas
+                      else 'APORTE_LITERAL_PARCIAL_NO_HOMOLOGADO')
+        resultado.append(dict(celda=destino, formula=f'=SUM({col}{inicio}:{col}{fin})',
+                              valor_aporte_carta_literal=valor, valor_subtotal=None, valor_contable=None,
+                              estado=estado, celdas_carta=carta, celdas_carta_calculadas=calculadas,
+                              celdas_sin_coincidencia_literal=sin_mov, celdas_carta_pendientes=pendientes,
+                              celdas_pendientes_otras_fuentes=[c for c in refs if c not in carta],
+                              certificado=False, homologado=False))
+    return resultado
 
 
 def preparar(inc, jornada, fecha):
@@ -66,6 +133,7 @@ def preparar(inc, jornada, fecha):
         filas.append(dict(celda=celda, cuenta=cuenta, formula=formula, columna=r['columna'],
                           valor=format(d,'f'), estado=r['estado'], lineas_origen=list(lineas),
                           dependencias=[], fila=int(celda[1:]), certificado=False, **fuente))
+    _validar_coherencia_literal(filas)
     f95 = next(x for x in filas if x['celda']=='F95')
     d = _decimal(f95['valor'])
     # An absent source is not a zero. F95 normally has mandatory cargo coverage.
@@ -101,7 +169,7 @@ def proyectar(data, catalogo):
     if meta.get('estado') != CALCULADO:
         if reglas:
             raise ValueError('Carta INC021 sin cobertura')
-        return dict(meta, reglas=[])
+        return dict(meta, reglas=[], subtotales=_subtotales([]))
     if meta.get('id_jornada') != data['id_jornada'] or meta.get('fecha_contable') != data['fecha_contable']:
         raise ValueError('Jornada Carta INC021 incompatible')
     # Revalidate the contract and recompute G95. Never trust an injected derived value.
@@ -115,7 +183,7 @@ def proyectar(data, catalogo):
         if len(ps)!=1 or ps[0]['cuenta']!=r['cuenta'] or ps[0].get('formula_'+r['celda'][0])!=r['formula']:
             raise ValueError('Destino Carta INC021 distinto del catalogo: '+r['celda'])
         r.update(concepto=ps[0]['concepto'], en_catalogo=r['cuenta'] in ids)
-    return dict(meta, reglas=canon)
+    return dict(meta, reglas=canon, subtotales=_subtotales(canon))
 
 
 def agregar_hoja(w, carta):
@@ -131,4 +199,21 @@ def agregar_hoja(w, carta):
         s.cell(s.max_row,9).data_type='s'
     if not carta['reglas']:
         s.append([None,None,None,None,carta['estado']])
+    return s
+
+
+def agregar_subtotales(w, carta):
+    """Export partial amounts as literal text, without active Excel links."""
+    s = w.create_sheet('CARTA SUBTOTALES')
+    s.append(['Celda','Formula original (texto)','Aporte Carta literal (texto decimal)',
+              'Subtotal completo (pendiente)','Estado','Celdas Carta','Con coincidencia literal',
+              'Sin coincidencia literal','Carta pendiente','Otras fuentes pendientes',
+              'Archivo','Jornada','Fecha contable','SHA256','Certificado','Homologado'])
+    for r in carta['subtotales']:
+        s.append([r['celda'],r['formula'],r['valor_aporte_carta_literal'],r['valor_subtotal'],r['estado'],
+                  ', '.join(r['celdas_carta']),', '.join(r['celdas_carta_calculadas']),
+                  ', '.join(r['celdas_sin_coincidencia_literal']),', '.join(r['celdas_carta_pendientes']),
+                  ', '.join(r['celdas_pendientes_otras_fuentes']),carta.get('id_archivo'),
+                  carta.get('id_jornada'),carta.get('fecha_contable'),carta.get('sha256'),'NO','NO'])
+        s.cell(s.max_row,2).data_type='s'
     return s

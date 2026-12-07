@@ -75,13 +75,13 @@ def test_parametria_y_fuentes():
     assert motor([canje()],inconsistencias=[1])['259095341']['valor_origen'] is None
 
 def test_reporte_propaga_sin_homologar_y_sin_cambiar_catalogo():
-    archivos=[dict(tipo_archivo=t,id_archivo=i,fecha_contable=FECHA,estado_archivo='PROCESADO',estado_insumo='PROCESADO') for t,i in IDS.items()]
+    archivos=[dict(tipo_archivo=t,id_archivo=i,fecha_contable=FECHA,estado_archivo='PROCESADO',estado_insumo='PROCESADO',total_registros={'CAET':1,'CANT':0}.get(t)) for t,i in IDS.items()]
     cierre=construir_cierre(jornada={'id_jornada':7462,'fecha_contable':FECHA},archivos=archivos,canje=[canje()],depo=[depo()],carta=[],host=[])
     r=construir(cierre)
     assert r['visa_cuentas_origen_v7']==cierre['visa_cuentas_origen_v7'] and not r['certificado']
     assert all(not x['certificado'] and x['diferencia'] is None for x in r['visa_cuentas_origen_v7'])
 
 def test_otrajornada_reutilizable():
-    archivos=[dict(tipo_archivo=t,id_archivo=i,fecha_contable='2026-12-01',estado_archivo='PROCESADO',estado_insumo='PROCESADO') for t,i in IDS.items()]
+    archivos=[dict(tipo_archivo=t,id_archivo=i,fecha_contable='2026-12-01',estado_archivo='PROCESADO',estado_insumo='PROCESADO',total_registros={'CAET':1,'CANT':0}.get(t)) for t,i in IDS.items()]
     cierre=construir_cierre(jornada={'id_jornada':7777,'fecha_contable':'2026-12-01'},archivos=archivos,canje=[{**canje(),'fecha_contable':'2026-12-01'}],depo=[{**depo(),'fecha_contable':'2026-12-01'}],carta=[],host=[])
     assert cierre['visa_cuentas_origen_v7'][0]['valor_origen']=='50000'

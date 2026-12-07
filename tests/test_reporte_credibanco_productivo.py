@@ -8,6 +8,7 @@ def base():
         "fecha_contable": "2026-10-23",
         "certificado": False,
         "insumos": [{"insumo": t, "estado": "PROCESADO_FECHA_VALIDADA"} for t in ("CAET", "CANT")],
+        "control_cobertura_canje": {"completa": True},
         "totales_diagnosticos": [
             {"A": "017-CANJE RECIBIDO TARJETA CREDITO PAGOS", "B": 4, "C": "219.00", "D": "398.00"},
             {"A": "017-ORIGINAL REEMBOLSOS CREDITO", "B": 3, "C": "117.00", "D": "219.00"},

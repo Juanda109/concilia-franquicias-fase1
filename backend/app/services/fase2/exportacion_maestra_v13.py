@@ -21,8 +21,8 @@ from openpyxl.workbook.properties import CalcProperties
 from openpyxl.worksheet.hyperlink import Hyperlink
 from app.services.fase2.referencias_ak_inc021 import auditar_ak
 from app.services.fase2.partidas_maestra_fix05 import construir as modelo_fix05
-from app.services.fase2.carta_maestra_inc021 import agregar_hoja
-from app.services.fase2.depo_maestra_inc021 import agregar_hoja as agregar_depo_inc021
+from app.services.fase2.carta_maestra_inc021 import agregar_hoja, agregar_subtotales
+from app.services.fase2.depo_maestra_inc021 import agregar_hoja as agregar_depo_inc021, agregar_cobertura as agregar_cobertura_depo
 from app.services.fase2.redeban_maestra_inc68 import agregar_hojas as agregar_redeban_inc68
 from app.services.fase2.visa_maestra_inc020 import agregar_hojas as agregar_visa_inc020
 from app.services.fase2.paridad_plantilla_inc021 import evaluar as evaluar_paridad_inc021, CELDAS_OBJETIVO
@@ -207,6 +207,26 @@ def agregar_carta_v6(w, filas):
     return carta
 
 
+def agregar_dependencias_inc021(w, modelo):
+    """Audit-only sheets. Exact decimal text, no active formulas or F/G writes."""
+    z=modelo['dependencias_inc021']
+    s=w.create_sheet('INC021 SUBTOTALES')
+    append(s,['Celda','Formula original (texto)','Dependencias directas','Celdas con evidencia','Celdas pendientes','Celdas externas','Subtotal homologado','Estado','Jornada','Fecha','Certificado'])
+    for r in z['objetivos']:
+        append(s,[r['celda'],r['formula'],', '.join(r['dependencias']),', '.join(r['celdas_con_evidencia']),', '.join(r['celdas_pendientes']),', '.join(r['celdas_externas']),None,r['estado'],z['id_jornada'],z['fecha_contable'],'NO'])
+    s=w.create_sheet('INC021 DEPENDENCIAS')
+    append(s,['Celda','Cuenta','Fuente','Formula original (texto)','Dependencias','Valor evidencia (texto decimal)','Estado','En universo de 29','Cantidad candidatos separados','Certificado'])
+    for r in z['nodos']:
+        append(s,[r['celda'],r['cuenta'],r['fuente'],r['formula'],', '.join(r['dependencias']),r['valor_evidencia'],r['estado'],'SI' if r['en_catalogo'] else 'NO',len(r['candidatos']),'NO'])
+    s=w.create_sheet('INC021 CANDIDATOS')
+    append(s,['Celda','Candidato','Fragmento','Evidencia JSON no homologada'])
+    for r in z['nodos']:
+        for i,candidato in enumerate(r['candidatos'],1):
+            texto=json.dumps(candidato,ensure_ascii=False,default=str)
+            for pos in range(0,len(texto),30000):
+                append(s,[r['celda'],i,pos//30000+1,texto[pos:pos+30000]])
+
+
 def generar(data,plantilla=PLANTILLA,catalogo=CATALOGO):
     if data.get('certificado') is not False:raise ValueError('Solo diagnostico')
     fecha=date.fromisoformat(str(data['fecha_contable'])); cuentas=data['cuentas']; ids=[txt(c['cuenta']) for c in cuentas]
@@ -319,17 +339,40 @@ def generar(data,plantilla=PLANTILLA,catalogo=CATALOGO):
     append(d,['G100','O7 / D2',None,None,None,None,None,'Seleccion de fuente no acreditada; ver sumatorias por fuente'])
     append(d,['G103/G104/F105/F106','O5/O6/O8/O9',None,None,None,None,None,'Pendiente escala, poblacion y fuente aprobadas; no restar crudos'])
     agregar_depo_inc021(w,modelo['depo_inc021'])
+    agregar_cobertura_depo(w,modelo['depo_inc021'])
     append(control,['DEPO INC021',modelo['depo_inc021']['estado'],'Ver DEPO INC021: referencias por fuente, no sumar ni imputar F/G'])
     agregar_proyecciones_canje(w,modelo)
     red=w.create_sheet('REDEBAN INC64');append(red,['Cuenta','Fila ESTRUCTURA','Nivel PMD','Categoria','Neto diagnostico','Estado'])
     for z in modelo['redeban']:append(red,[z['cuenta'],z['fila_excel'],z['nivel'],z['categoria'],dec(z['neto']),z['estado']])
+    pmd = modelo.get('pmd_fix07')
+    if pmd is not None:
+        s_pmd = w.create_sheet('PMD COBERTURA')
+        append(s_pmd,['Control','Valor'])
+        for k,v in pmd['cobertura'].items():append(s_pmd,[k,v])
+        traza = pmd.get('trazabilidad')
+        if traza is not None:
+            for k in ('version_catalogo','cantidad_reglas','reglas_con_candidatos','reglas_sin_candidatos_o_no_aplicables'):
+                append(s_pmd,[k,traza[k]])
+            for k,v in traza['estados'].items():append(s_pmd,[k,v])
+            append(s_pmd,['operandos_reutilizados',len(traza['operandos_reutilizados'])])
+            t=w.create_sheet('PMD TRAZA')
+            append(t,['Fila ESTRUCTURA','Cuenta','Nivel','Categoria','Estado','Archivo','Linea PMD','Producto','Lado','Indice PMD','Medida','Signo','Importe origen (texto exacto)','Neto diagnostico (texto exacto)','Estado cantidad','Cantidad PMD','Cantidad plantilla'])
+            for r in traza['detalle']:
+                for o in r['operandos']:
+                    q=next((x for x in r['cantidades'] if x['lado']==o['lado']),{})
+                    for f in r['origenes']:
+                        append(t,[r['fila_excel'],r['cuenta'],r['nivel'],r['categoria'],r['estado'],f['id_archivo'],f['linea'],f['producto_servicio'],o['lado'],o['indice'],o['medida'],o['signo'],o['valor'],r['neto'],q.get('estado'),q.get('cantidad_pmd'),q.get('cantidad_plantilla')])
+        append(control,['PMD FIX07',pmd['cobertura']['estado'],'Ver PMD COBERTURA y PMD TRAZA si hay catalogo; cantidades A/B/C no sumables, sin homologar'])
     agregar_redeban_inc68(w,modelo['redeban_inc68'])
     agregar_visa_inc020(w,modelo['visa_inc020'])
-    append(control,['Visa INC020',modelo['visa_inc020']['estado'],'VISA INC020 / VISA SS DETALLE / VISA HOST TRAZA; V7 es origen CAET/CANT/DEPO, no sumar ni imputar F/G'])
+    append(control,['Visa INC020',modelo['visa_inc020']['estado'],'VISA INC020 / VISA SS DETALLE / VISA HOST TRAZA / VSS COBERTURA; V7 es origen CAET/CANT/DEPO, no sumar ni imputar F/G'])
     append(control,['Redeban INC68',modelo['redeban_inc68']['estado'],'Ver REDEBAN INC68 y REDEBAN HOST TRAZA; no imputar F/G'])
     agregar_carta_v6(w,modelo['carta_v6'])
     agregar_hoja(w,modelo['carta_inc021'])
-    append(control,['Carta INC021',modelo['carta_inc021']['estado'],'Ver CARTA INC021: evidencia literal, no imputar F/G ni sumar Carta V6'])
+    agregar_subtotales(w,modelo['carta_inc021'])
+    agregar_dependencias_inc021(w,modelo)
+    append(control,['INC021 FIX06','DIAGNOSTICO_NO_HOMOLOGADO','Ver INC021 SUBTOTALES e INC021 DEPENDENCIAS; no imputar F/G'])
+    append(control,['Carta INC021',modelo['carta_inc021']['estado'],'Ver CARTA INC021 y CARTA SUBTOTALES: aportes parciales, no imputar F/G ni sumar Carta V6'])
     un=w.create_sheet('SIN PARTIDA');append(un,['Cuenta','Concepto','Fuente','Cantidad','Valor origen','Intercambio','Estado'])
     for z in modelo['sin_partida']:append(un,[z['cuenta'],z['concepto'],z['fuente'],dec(z['cantidad']),dec(z['valor_origen']),dec(z['intercambio']),z['estado']])
     append(control,['Cobertura','PARCIAL','43 partidas de alcance; otras partidas de plantilla no se inventan'])

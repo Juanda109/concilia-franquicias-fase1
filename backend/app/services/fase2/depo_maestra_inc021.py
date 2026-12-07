@@ -28,9 +28,12 @@ def proyectar(data, catalogo):
     """Validate the complete producer contract; do not recalculate or sum sources."""
     if data.get('certificado') is not False:
         raise ValueError('Solo evidencia DEPO no certificada')
-    inc = data.get('evidencia_v12', {}).get('depo_inc021')
+    evidencia = data.get('evidencia_v12', {})
+    inc = evidencia.get('depo_inc021')
+    control = evidencia.get('control_cobertura_depo')
     if inc is None:
-        return dict(estado='SIN_CONTRATO_DEPO_INC021', reglas=[], certificado=False)
+        return dict(estado='SIN_CONTRATO_DEPO_INC021', reglas=[], certificado=False,
+                    **({'control_cobertura_persistida': deepcopy(control)} if control is not None else {}))
     if (not isinstance(inc, dict) or inc.get('version') != VERSION_INC021
             or inc.get('estado') != ESTADO or inc.get('certificado') is not False
             or inc.get('cobertura_original') is not False
@@ -38,6 +41,21 @@ def proyectar(data, catalogo):
             or inc.get('fecha_contable') != str(data['fecha_contable'])
             or type(inc.get('id_archivo')) is not int or inc['id_archivo'] <= 0):
         raise ValueError('Contrato DEPO INC021 incompatible')
+    cobertura = inc.get('control_cobertura_persistida')
+    if control is not None and control != cobertura:
+        raise ValueError('Cobertura DEPO INC021 contradictoria')
+    if cobertura is not None and (not isinstance(cobertura, dict)
+            or type(cobertura.get('completa')) is not bool
+            or cobertura.get('certificado') is not False or cobertura.get('cobertura_original') is not False
+            or cobertura.get('id_archivo') != inc['id_archivo']
+            or cobertura.get('fecha_contable') != inc['fecha_contable']
+            or cobertura.get('td_compatible') is not True
+            or (cobertura['completa'] and (type(cobertura.get('declarados')) is not int
+                or cobertura['declarados'] < 0
+                or any(type(cobertura.get(k)) is not int or cobertura[k] != cobertura['declarados']
+                       for k in ('registros_detalle', 'registros_agregados'))
+                or cobertura.get('motivos') != []))):
+        raise ValueError('Control de cobertura DEPO INC021 incompatible')
     esperadas = {(celda, fuente) for celda in REGLAS_INC021
                  for fuente in (FUENTES_INC021 if celda in DEPENDIENTES_HOST else (None,))}
     reglas = inc.get('reglas')
@@ -64,6 +82,8 @@ def proyectar(data, catalogo):
                 or 'valor_literal' not in r):
             raise ValueError('Regla DEPO INC021 incompatible: '+celda)
         valor = _decimal(r['valor_literal'])
+        if cobertura is not None and not cobertura['completa'] and celda != 'G100' and valor is not None:
+            raise ValueError('Importe DEPO con cobertura persistida incompleta')
         estados_valor = {'CALCULADO_POBLACION_PERSISTIDA_NO_HOMOLOGADO',
                          'EVIDENCIA_HOST_NO_HOMOLOGADA','ARITMETICA_CRUDA_NO_HOMOLOGADA',
                          'TARIFA_LITERAL_NO_APROBADA'}
@@ -108,4 +128,20 @@ def agregar_hoja(w, depo):
                 c.data_type='s'
     if not depo['reglas']:
         s.append([None,None,None,None,None,depo['estado']])
+    return s
+
+
+def agregar_cobertura(w, depo):
+    control = depo.get('control_cobertura_persistida')
+    if control is None:
+        return None
+    s = w.create_sheet('DEPO COBERTURA')
+    s.append(['Archivo DEPO', 'Declarados F1', 'Detalle leido', 'COUNT SQL valido',
+              'Cobertura persistida completa', 'Motivos', 'Cobertura original', 'Certificado'])
+    s.append([control['id_archivo'], control['declarados'], control['registros_detalle'],
+              control['registros_agregados'], 'SI' if control['completa'] else 'NO',
+              ' | '.join(control['motivos']), 'NO', 'NO'])
+    for c in s[2]:
+        if isinstance(c.value, str):
+            c.data_type = 's'
     return s

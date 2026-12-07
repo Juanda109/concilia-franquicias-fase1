@@ -4,6 +4,7 @@ from app.services.fase2.reporte_api_credibanco_inc47 import (
     consultar as consultar_base,
 )
 from app.services.fase2.repositorio_pmd_inc58 import leer_jornada
+from app.services.fase2.trazabilidad_pmd_fix07 import cobertura, trazar
 from app.services.fase2.motor_pmd_inc58 import (
     diagnosticar,
     diagnosticar_validador,
@@ -72,6 +73,8 @@ def enriquecer(reporte, filas):
         ),
     }
 
+    respuesta["diagnostico_pmd_fix07"] = dict(cobertura=cobertura(filas, jornada),
+                                              trazabilidad=None, certificado=False)
     respuesta["certificado"] = False
 
     return respuesta
@@ -112,6 +115,8 @@ def consultar(id_jornada):
         return reporte_final
 
     diagnostico = reporte_final["diagnostico_redeban_inc64"]
+    if "diagnostico_pmd_fix07" in reporte_final:
+        reporte_final["diagnostico_pmd_fix07"]["trazabilidad"] = trazar(catalogo, proyeccion, filas)
 
     proyeccion_alcance = {
         "id_jornada": id_jornada,

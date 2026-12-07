@@ -4,7 +4,8 @@ No consulta archivos arbitrarios, no escribe en PostgreSQL,
 no convierte USD sin TRM confirmada y no homologa cuentas.
 """
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
+from app.services.fase2.trm_visa_inc017 import decimal_seguro, validar_trm
 
 from app.services.fase2.parser_vss_integral_inc018 import (
     extraer_resumen,
@@ -19,21 +20,16 @@ from app.services.fase2.monetario_vss120_inc018 import (
 
 
 def convertir_cop(importe, trm):
-    valor = Decimal(str(importe))
-    tasa = Decimal(str(trm))
-
-    if not valor.is_finite():
-        raise ValueError("Importe no finito")
-
-    if not tasa.is_finite() or tasa <= 0:
-        raise ValueError("TRM invalida")
-
-    return str(
-        (valor * tasa).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP,
-        )
-    )
+    # No convertir float por str, ni aceptar fracciones de centavo o TRM
+    # fuera del contrato. Redondear una sola vez sobre el producto exacto.
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 50
+            valor = decimal_seguro(importe, decimales=2)
+            tasa = validar_trm(trm)
+            return str((valor * tasa).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except DecimalException as exc:
+        raise ValueError("Precision monetaria VSS fuera de rango") from exc
 
 
 def integrar_vss(
@@ -99,6 +95,7 @@ def integrar_vss(
         if (
             trm_confirmada.get("estado") != "TRM_CONFIRMADA"
             or trm_confirmada.get("confirmada") is not True
+            or type(trm_confirmada.get("id_jornada")) is not int
             or trm_confirmada.get("id_jornada") != id_jornada
             or str(trm_confirmada.get("fecha_referencia"))
                 != str(fecha_contable)
@@ -107,7 +104,7 @@ def integrar_vss(
         ):
             raise ValueError("TRM no confirmada para la jornada")
 
-        tasa = trm_confirmada["trm_aplicada"]
+        tasa = validar_trm(trm_confirmada["trm_aplicada"])
 
         resumen["liquidacion_neta_cop"] = convertir_cop(
             neto, tasa

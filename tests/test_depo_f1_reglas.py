@@ -1,6 +1,7 @@
 import pytest
 
 from app.parsers.depo import _persiste, _tasa_intercambio
+from app.parsers.depo_reglas_f1 import ErrorReglaDEPO
 
 
 @pytest.mark.parametrize("indicador", [
@@ -48,8 +49,25 @@ def test_regla_6_descarta_registro_sin_condicion():
         "TIPO_MOVIMIENTO": "99",
         "INDICADOR_CASH_BACK": "999",
         "TASA_DE_INTERCAMBIO": 0,
+        "NO_TARJETA": "0" * 19,  # identidad sintetica no AMEX
     }
     assert _persiste(registro) is False
+
+
+@pytest.mark.parametrize("tarjeta", [None, "", "0" * 18, "00003" + "0" * 14],
+                         ids=["ausente", "vacia", "incompleta", "marca_amex"])
+def test_regla_6_no_descarta_identidad_incierta(tarjeta):
+    registro = {
+        "TIPO_MOVIMIENTO": "99",
+        "INDICADOR_CASH_BACK": "999",
+        "TASA_DE_INTERCAMBIO": 0,
+        "NO_TARJETA": tarjeta,
+    }
+    if tarjeta is None:
+        registro.pop("NO_TARJETA")
+    with pytest.raises(ErrorReglaDEPO) as error:
+        _persiste(registro)
+    assert error.value.codigo == "AMEX_ELEGIBILIDAD_PENDIENTE"
 
 
 def test_movimiento_26_invierte_signo_de_tasa():

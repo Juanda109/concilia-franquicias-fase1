@@ -172,7 +172,12 @@ def test_qa_5160_original_postgresql_reporte():
     ref=original()
     cierre=ejecutar(5160)
     real=cierre['depo_inc021']
-    assert real==ref, 'Diferencia de poblacion, clasificacion o AS4 entre original y PostgreSQL'
+    # Compare the entire prior literal contract and independently require the new control.
+    control = real['control_cobertura_persistida']
+    assert control == cierre['control_cobertura_depo']
+    assert control['completa'] is True
+    assert control['declarados'] == control['registros_detalle'] == control['registros_agregados'] == ref['controles']['registros']
+    assert {k:v for k,v in real.items() if k!='control_cobertura_persistida'}==ref, 'Diferencia de poblacion, clasificacion o AS4 entre original y PostgreSQL'
     reporte=construir(cierre)
     rr={(x['celda'],x['fuente_host']):x for x in reporte['depo_inc021']['reglas']}
     assert valor(rr,'G100','HA32')==Decimal('7605183038')

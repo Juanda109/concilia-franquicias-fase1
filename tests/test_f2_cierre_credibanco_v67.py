@@ -24,10 +24,11 @@ def canje(comision, *, concepto=None, cod_error="00", tx="02", cantidad=1, id_ar
                 cantidad=cantidad, nulos_comision=nulos)
 
 
-def metadata(faltantes=(), *, duplicado=None, fecha_error=None):
+def metadata(faltantes=(), *, duplicado=None, fecha_error=None, conteos=(0,0)):
     fuentes = ("CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "HA22", "HA26", "HA32")
     archivos = [dict(tipo_archivo=t, id_archivo=i+1, fecha_contable="2026-10-23",
-                estado_archivo="PROCESADO", estado_insumo="PROCESADO")
+                estado_archivo="PROCESADO", estado_insumo="PROCESADO",
+                total_registros=conteos[i] if i<2 else None)
                 for i, t in enumerate(fuentes) if t not in faltantes]
     if duplicado:
         archivos.append({**next(a for a in archivos if a['tipo_archivo']==duplicado), 'id_archivo': 100})
@@ -165,7 +166,9 @@ def test_reporte_control_carta_cuadra_pero_no_certifica():
     c=[carta('CAI0224A','POSICION_NETA',principal='100'),
        carta('CAI0228A','POSICION_NETA',principal='100'),
        carta('CAI0224A','TOTAL_CANJE_RECIBIDO',lado='A_CARGO',red='50')]
-    r=reporte(cartas=c,canjes=[canje('10',id_archivo=1),canje('20',id_archivo=2)])
+    r=reporte(archivos=metadata(conteos=(1,1)),cartas=c,canjes=[
+        dict(canje('10',id_archivo=1),tipo_archivo='CAET',fecha_contable='2026-10-23'),
+        dict(canje('20',id_archivo=2),tipo_archivo='CANT',fecha_contable='2026-10-23')])
     assert r['carta_posicion_neta']['estado']=='CUADRA'
     assert r['control_canje_carta']['L5_carta_componente_G']['valor']=='50'
     assert r['control_canje_carta']['L8_diferencia']['l8'] is None
@@ -228,7 +231,7 @@ def test_regla_aprobada_calcula_diferencia_no_certificada():
     r=reporte(canjes=c,hosts=h,regla=None)  # sin reglas: solo evidencia
     assert r['cruces_host_credibanco_diagnosticos']==[]
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada()])
     x=r['cruces_host_credibanco_diagnosticos'][0]
     assert x['valor_franquicia']=='100'
@@ -242,7 +245,7 @@ def test_regla_diferencia_en_monto_versionado():
     c,h=insumos_cruce()
     h[0]['debe']=Decimal('105')
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada()])
     x=r['cruces_host_credibanco_diagnosticos'][0]
     assert x['diferencia']=='-5'
@@ -253,7 +256,7 @@ def test_regla_sintetica_bloquea_cruce():
     c,h=insumos_cruce()
     h[0]['concepto']='PRUEBA SINTETICA - NO CONCILIAR'
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada()])
     assert r['cruces_host_credibanco_diagnosticos'][0]['diferencia'] is None
     assert r['cruces_host_credibanco_diagnosticos'][0]['estado']=='HOST_NO_VALIDADO_O_SINTETICO'
@@ -262,7 +265,7 @@ def test_regla_sintetica_bloquea_cruce():
 def test_regla_fecha_host_pendiente_bloquea():
     c,h=insumos_cruce()
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada(fechas_host_validas=['2026-10-22'])])
     assert r['cruces_host_credibanco_diagnosticos'][0]['estado']=='FECHA_HOST_NO_COINCIDE'
 
@@ -270,7 +273,7 @@ def test_regla_fecha_host_pendiente_bloquea():
 def test_regla_no_aprobada_no_calcula():
     c,h=insumos_cruce()
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada(estado='PENDIENTE_VALIDACION')])
     assert r['cruces_host_credibanco_diagnosticos'][0]['estado']=='PENDIENTE_APROBACION_REGLA'
 
@@ -288,7 +291,7 @@ def test_regla_no_suma_host_ha22_con_ha26():
     c,h=insumos_cruce()
     h.append({**h[0], 'id_archivo':6, 'tx_host':'HA26','debe':Decimal('99999')})
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada()])
     assert r['cruces_host_credibanco_diagnosticos'][0]['valor_host']=='100'
     assert r['certificado'] is False
@@ -298,7 +301,7 @@ def test_no_se_acepta_identidad_archivo_tipo_incorrecta():
     c,h=insumos_cruce()
     c[0]['tipo_archivo']='CAET'
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-          archivos=metadata(),canje=c,depo=[],carta=[],host=h,
+          archivos=metadata(conteos=(0,2)),canje=c,depo=[],carta=[],host=h,
           reglas_cruce=[regla_aprobada()])
     assert any(x['codigo']=='CANJE_FILA_INCONSISTENTE' for x in r['pendientes'])
     assert r['cruces_host_credibanco_diagnosticos'][0]['diferencia'] is None
@@ -435,7 +438,7 @@ def test_totales_diagnosticos_canje_provienen_de_persistencia_y_separan_importes
              total_comision=None, nulos_comision=0),
     ]
     r = construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},
-        archivos=metadata(), canje=c, depo=[], carta=[], host=[])
+        archivos=metadata(conteos=(2,2)), canje=c, depo=[], carta=[], host=[])
     total = next(x for x in r['totales_diagnosticos']
                  if x['A'] == '017-CANJE RECIBIDO TARJETA CREDITO PAGOS')
     assert total['B'] == 4

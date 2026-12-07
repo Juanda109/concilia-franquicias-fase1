@@ -11,8 +11,8 @@ INDICES = {1371: (4, 9), 1640: (4, 10), 3110: (5, 10), 3111: (5, 10)}
 def _importe(valor):
     if valor is None or valor == "":
         return None
-    if isinstance(valor, bool):
-        raise ValueError("Importe booleano")
+    if isinstance(valor, (bool, float)):
+        raise ValueError("Importe no exacto")
     try:
         d = Decimal(str(valor))
     except (InvalidOperation, ValueError, TypeError) as exc:

@@ -9,18 +9,22 @@ INDICES = {
 }
 
 PATRON = re.compile(
-    r"VLOOKUP\s*\([^,;]+,\s*PMD!\$C:\$N,\s*(\d+)",
+    r"=\+?IFERROR\(VLOOKUP\(\$?F\$?(\d+),PMD!\$C:\$N,(\d+),0\),0\)(\*-1)?",
     re.IGNORECASE,
 )
 
 
-def indice_formula(valor):
+def indice_formula(valor, fila=None, credito=None):
     if not isinstance(valor, str):
         return None
-
-    encontrado = PATRON.search(valor)
-
-    return int(encontrado.group(1)) if encontrado else None
+    encontrado = PATRON.fullmatch(re.sub(r"\s+", "", valor))
+    if encontrado is None:
+        return None
+    if fila is not None and int(encontrado.group(1)) != fila:
+        return None
+    if credito is not None and bool(encontrado.group(3)) != credito:
+        return None
+    return int(encontrado.group(2))
 
 
 def clasificar(fila):
@@ -44,8 +48,16 @@ def clasificar(fila):
             "indices": None,
         }
 
-    debito = indice_formula(fila["debito_formula"])
-    credito = indice_formula(fila["credito_formula"])
+    debito = indice_formula(fila["debito_formula"], fila["fila_excel"], False)
+    credito = indice_formula(fila["credito_formula"], fila["fila_excel"], True)
+    # Legacy synthetic callers omit neto_formula. The versioned catalog
+    # always includes it: when supplied, require the literal same-row sum.
+    if "neto_formula" in fila:
+        neto = fila["neto_formula"]
+        n = fila["fila_excel"]
+        if not isinstance(neto, str) or not re.fullmatch(
+                rf"=\+?\$?N\$?{n}\+\$?O\$?{n}", re.sub(r"\s+", "", neto), re.I):
+            debito = credito = None
 
     indices = (debito, credito)
 

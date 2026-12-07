@@ -96,6 +96,10 @@ def buscar_nivel(filas, nivel, medida):
 
     fila = coincidencias[0]
     valor = fila.get(medida)
+    if valor is not None and medida.endswith("_CANTIDAD"):
+        cantidad = decimal_exacto(valor)
+        if cantidad < 0 or cantidad != cantidad.to_integral_value():
+            raise ValueError("Cantidad PMD invalida")
 
     return {
         "estado": "ENCONTRADO",
@@ -227,8 +231,8 @@ def diagnosticar_validador(filas, nivel):
     }
 
     completo = all(
-        estado == "ENCONTRADO"
-        for estado in estados.values()
+        dato["estado"] == "ENCONTRADO" and dato["valor"] is not None
+        for dato in medidas.values()
     )
 
     return {

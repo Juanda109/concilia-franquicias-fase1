@@ -29,7 +29,8 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                 return None
             cur.execute("""
                 SELECT a.id_archivo, a.tipo_archivo, a.fecha_contable,
-                       a.estado AS estado_archivo, i.estado AS estado_insumo
+                       a.estado AS estado_archivo, i.estado AS estado_insumo,
+                       a.total_registros
                 FROM public.con_insumo_esperado i
                 JOIN public.con_archivo_carga a
                   ON a.id_archivo=i.id_archivo AND a.tipo_archivo=i.tipo_insumo
@@ -52,7 +53,7 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
             if c_ids:
                 cur.execute("""
                     SELECT d.id_archivo, d.tipo_archivo, d.fecha_contable, d.cuenta,
-                           d.cuentas_comisiones, d.tx, d.cod_error,
+                           d.cuenta_880, d.cuentas_comisiones, d.tx, d.cod_error,
                            COUNT(*)::integer AS cantidad,
                            COUNT(*) FILTER (WHERE d.comision_op_exitosas IS NULL)::integer AS nulos_comision,
                            SUM(d.comision_op_exitosas) AS total_comision,
@@ -79,8 +80,8 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                     FROM public.con_canje_detalle d
                     WHERE d.id_archivo = ANY(%s)
                     GROUP BY d.id_archivo,d.tipo_archivo,d.fecha_contable,d.cuenta,
-                             d.cuentas_comisiones,d.tx,d.cod_error
-                    ORDER BY d.id_archivo, d.cuenta, d.tx
+                             d.cuenta_880,d.cuentas_comisiones,d.tx,d.cod_error
+                    ORDER BY d.id_archivo, d.cuenta, d.tx, d.cuenta_880, d.cuentas_comisiones, d.cod_error
                 """, (c_ids,))
                 canje = cur.fetchall()
             if d_ids:
@@ -186,22 +187,22 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
         raise ValueError("Catalogo Credibanco sin version validada")
     resultado = construir_cierre(jornada=j, archivos=archivos, canje=canje,
                            depo=depo, carta=carta, host=host,
-                           evidencia_l6=evidencia_l6,
+                           evidencia_l6=evidencia_l6, depo_td=depo_inc021,
                            aprobacion_l8=catalogo.get("aprobacion_l8"),
                            reglas_cruce=(reglas_diagnostico if reglas_diagnostico is not None else catalogo.get("reglas_cruce", ())))
     resultado["host_trazabilidad_f1"] = trazabilidad_host
-    if depo_inc021 is not None:
-        resultado["depo_inc021"] = depo_inc021
     if reglas_diagnostico is not None:
         # Evidencia de origen, tomada del mismo snapshot PostgreSQL que el cierre.
         # No se convierte a cuenta Host salvo mediante la regla explicita de prueba.
-        from decimal import Decimal
+        ids_canje_verificados = {a["id_archivo"] for a in resultado["control_cobertura_canje"]["archivos"]
+                                   if a["completa"]}
         evidencias = []
         for regla in reglas_diagnostico:
             if regla.get("insumo") not in ("CAET", "CANT"):
                 continue
             for fila in canje:
-                if (fila["id_archivo"] == ids.get(regla["insumo"])
+                if (fila["id_archivo"] in ids_canje_verificados
+                    and fila["id_archivo"] == ids.get(regla["insumo"])
                     and fila["cuenta"] == regla.get("concepto")
                     and fila["tx"] == regla.get("tx")
                     and fila["cod_error"] == "00"):

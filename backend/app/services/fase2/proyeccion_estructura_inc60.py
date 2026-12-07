@@ -32,6 +32,7 @@ def proyectar_estructura(catalogo, filas_pmd, id_jornada):
             "referencia_contable_formula":
                 fila["referencia_contable_formula"],
             "clasificacion": clasificacion["estado"],
+            "indices_literal": clasificacion["indices"],
             "neto_diagnostico": None,
             "estado": clasificacion["estado"],
             "certificado": False,

@@ -142,6 +142,10 @@ def test_qa_5160_depo_maestra_api_exportacion():
         assert len(m['partidas'])==43 and len(m['resumen'])==29 and len(p)==23
         assert sum(len(x['depo_inc021']) for x in m['partidas'])==10
         assert depo['id_archivo']==4583 and depo['fecha_contable']==FECHA
+        control=depo['control_cobertura_persistida']
+        assert control==data['evidencia_v12']['control_cobertura_depo']
+        assert control['completa'] is True and control['cobertura_original'] is False
+        assert control['declarados']==control['registros_detalle']==control['registros_agregados']==178
         assert Decimal(p['G100','HA32']['valor_literal'])==Decimal('7605183038')
         assert Decimal(p['G103','HA32']['valor_literal'])==Decimal(p['G104','HA32']['valor_literal'])==0
         assert Decimal(p['F112',None]['valor_literal'])==Decimal('96483734') and Decimal(p['F113',None]['valor_literal'])==0
@@ -149,6 +153,7 @@ def test_qa_5160_depo_maestra_api_exportacion():
         assert data['certificado'] is False and m['certificado'] is False
         x=cliente.get(ruta+'/plantilla-maestra.xlsx');assert x.status_code==200,x.text[:1000] if x.status_code!=200 else ''
         w=load_workbook(BytesIO(x.content));comprobar_hoja(w,depo)
+        assert [w['DEPO COBERTURA'].cell(2,i).value for i in (1,2,3,4,5,7,8)]==[4583,178,178,178,'SI','NO','NO']
         assert all(w.active[k].value is None for k in d.REGLAS_INC021)
         w.close()
         print('DEPO MAESTRA 5160: 23 referencias; 10 en catalogo; F/G sin imputacion')

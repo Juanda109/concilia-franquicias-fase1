@@ -230,6 +230,85 @@ def reconstruir_td_inc021(filas, id_archivo, fecha_contable):
                     for c,g in sorted(v.items())]) for k,v in familias.items()})
 
 
+def controlar_cobertura_persistida(archivo, agregados, td, fecha_contable):
+    """Verify both SQL readings against F1 metadata, not against Excel cache.
+
+    Counts include every persisted row, including unclassified concepts. A
+    complete population does not validate the original file or AS4 amounts.
+    """
+    fecha = str(fecha_contable)
+    motivos = set()
+    id_archivo = archivo.get('id_archivo') if archivo else None
+    declarado = archivo.get('total_registros') if archivo else None
+    if type(declarado) is not int or declarado < 0:
+        declarado = None
+        motivos.add('CONTEO_DECLARADO_INVALIDO')
+    if (not archivo or type(id_archivo) is not int or id_archivo <= 0
+            or archivo.get('tipo_archivo') != 'DEPO'
+            or archivo.get('fecha_contable') is None or str(archivo['fecha_contable']) != fecha
+            or archivo.get('estado_archivo') != 'PROCESADO'
+            or archivo.get('estado_insumo') != 'PROCESADO'):
+        motivos.add('SIN_ARCHIVO_DEPO_VALIDADO')
+    controles = td.get('controles') if isinstance(td, dict) else None
+    familias = td.get('familias') if isinstance(td, dict) else None
+    compatible = bool(archivo and isinstance(td, dict) and td.get('version') == VERSION_INC021
+        and type(td.get('id_archivo')) is int and td['id_archivo'] == id_archivo
+        and fecha_contable is not None and td.get('fecha_contable') == fecha
+        and td.get('certificado') is False and td.get('cobertura_original') is False
+        and isinstance(controles, dict) and isinstance(familias, dict)
+        and set(familias) == {'AB', 'DE', 'GH'}
+        and all(isinstance(f, dict) and isinstance(f.get('bloqueos'), list)
+            and isinstance(f.get('grupos'), list) for f in familias.values()))
+    observados = None
+    if not compatible:
+        motivos.add('DETALLE_INC021_NO_COMPATIBLE')
+    else:
+        observados = controles.get('registros')
+        if type(observados) is not int or observados < 0:
+            observados = None
+            motivos.add('CONTEO_DETALLE_INVALIDO')
+        if any(type(controles.get(k)) is not int or controles[k] != 0
+               for k in ('filas_invalidas', 'controles_05')):
+            motivos.add('IDENTIDAD_FECHA_LINEA_O_CONTROL_05_INVALIDO')
+    cuenta = 0
+    claves = set()
+    for g in agregados:
+        n = g.get('cantidad')
+        if (type(g.get('id_archivo')) is not int or g['id_archivo'] != id_archivo
+                or g.get('fecha_contable') is None or str(g['fecha_contable']) != fecha
+                or type(n) is not int or n <= 0 or str(g.get('tipo_movimiento')).strip() == '05'):
+            motivos.add('GRUPO_SQL_INCONSISTENTE')
+            continue
+        clave = tuple(g.get(k) for k in ('id_archivo', 'fecha_contable', 'concepto',
+                    'tipo_movimiento', 'cod_oficina', 'indicador_cash_back', 'amex_nacional'))
+        if clave in claves:
+            motivos.add('GRUPO_SQL_DUPLICADO')
+            continue
+        claves.add(clave)
+        cuenta += n
+    if declarado is None or declarado != observados or declarado != cuenta:
+        motivos.add('CONTEOS_NO_COINCIDEN')
+    return dict(id_archivo=id_archivo, fecha_contable=fecha, declarados=declarado,
+                registros_detalle=observados, registros_agregados=cuenta if archivo else None,
+                td_compatible=compatible, completa=not motivos,
+                motivos=sorted(motivos), unidad='REGISTROS_PERSISTIDOS_COUNT_STAR',
+                cobertura_original=False, certificado=False)
+
+
+def vincular_cobertura(td, control):
+    """Never publish partial groups as a complete DEPO population."""
+    from copy import deepcopy
+    if not control['td_compatible']:
+        return None
+    out = deepcopy(td)
+    out['control_cobertura_persistida'] = deepcopy(control)
+    if not control['completa']:
+        for familia in out['familias'].values():
+            familia['bloqueos'] = sorted(set(familia['bloqueos']) | {'COBERTURA_PERSISTIDA_INCOMPLETA'})
+            familia['grupos'] = []
+    return out
+
+
 def proyectar_inc021(td, host_por_cuenta):
     """Once reglas literales; cada dependencia Host conserva su propia fuente.
 

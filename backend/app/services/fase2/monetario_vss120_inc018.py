@@ -123,8 +123,13 @@ def contrastar_interchange(texto, monetario):
     """Acredita blancos de un lado solo por controles de pagina y ambos reportes."""
     controles = {"VSS-110": [], "VSS-115": []}
     seccion = None
+    pagina_actual = None
     for f in importar_lineas(texto):
         r, l = f["reporte"], f["texto_original"].strip()
+        clave = (r, f["pagina"])
+        if clave != pagina_actual:
+            seccion = None
+            pagina_actual = clave
         if l in ("ACQUIRER TRANSACTIONS", "ISSUER TRANSACTIONS", "OTHER TRANSACTIONS"):
             seccion = l
         if (r == "VSS-110" and l.startswith("TOTAL INTERCHANGE VALUE") or

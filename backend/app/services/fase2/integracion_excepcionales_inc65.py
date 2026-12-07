@@ -33,10 +33,17 @@ def aplicar_excepcionales(proyeccion, filas_pmd):
             continue
         if fila.get("estado") != "FORMULA_EXCEPCIONAL_PENDIENTE":
             raise ValueError(f"Estado inesperado en fila {numero}")
-        resultado = evaluar(
-            numero, fila["codigo_operacion"], fila.get("cuenta_contable"),
-            version, secuencias,
-        )
+        if "indices_literal" in fila and tuple(fila["indices_literal"] or ()) != INDICES[numero]:
+            # No rehabilitar una formula alterada por su numero historico.
+            resultado = dict(fila_excel=numero, codigo_operacion=fila["codigo_operacion"],
+                cuenta_contable=fila.get("cuenta_contable"), version_catalogo=version,
+                indices_pmd=list(INDICES[numero]), debito=None, credito=None,
+                neto_diagnostico=None, certificado=False, estado="FORMULA_EXCEPCIONAL_ALTERADA")
+        else:
+            resultado = evaluar(
+                numero, fila["codigo_operacion"], fila.get("cuenta_contable"),
+                version, secuencias,
+            )
         resultado["id_jornada"] = salida["id_jornada"]
         resultados.append(resultado)
         if resultado["estado"] == "CALCULO_DIAGNOSTICO_EXCEPCIONAL":

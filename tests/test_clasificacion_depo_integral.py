@@ -1,4 +1,6 @@
-﻿from app.services.fase2.clasificacion_depo_integral import clasificar
+﻿import pytest
+
+from app.services.fase2.clasificacion_depo_integral import clasificar
 
 
 def test_cnb_010_no_se_clasifica_como_nacional():
@@ -215,6 +217,7 @@ def test_reporte_productivo_agrega_derivados_depo():
     grupos = [
         {
             "tasa_intercambio_calculada_cruda": "11747250",
+            "estado_tasa_as4": "VALIDADA_CON_PERSISTENCIA",
             "concepto_tii": (
                 "017-ASC -CANJE ENVI. ADQUIRENTE- "
                 "BINES NAL T. I.-MP TII NAL"
@@ -226,6 +229,7 @@ def test_reporte_productivo_agrega_derivados_depo():
         },
         {
             "tasa_intercambio_calculada_cruda": "100",
+            "estado_tasa_as4": "VALIDADA_CON_PERSISTENCIA",
             "concepto_tii": (
                 "017-ASC -CANJE ENVI. ADQUIRENTE- "
                 "BINES NAL T. I.-MP TII NAL"
@@ -249,3 +253,25 @@ def test_reporte_productivo_agrega_derivados_depo():
         "017-VR. COMISIONES ADQ EN ATMs BBV $3.088"
     ]
     assert salida["certificado"] is False
+
+
+@pytest.mark.parametrize("cambio", [
+    {"estado_tasa_as4": None},
+    {"estado_tasa_as4": "TASA_DISCREPANTE"},
+    {"tasa_intercambio_calculada_cruda": None},
+], ids=["sin_validacion", "discrepante", "sin_importe"])
+def test_derivados_depo_no_publica_total_parcial(cambio):
+    grupo = dict(tasa_intercambio_calculada_cruda="11747250",
+                 estado_tasa_as4="VALIDADA_CON_PERSISTENCIA")
+    otro = dict(grupo, tasa_intercambio_calculada_cruda="100")
+    otro.update(cambio)
+    salida = _derivados_depo([grupo, otro])
+    assert salida["tasa_intercambio_calculada_cruda"] is None
+    assert salida["certificado"] is False
+
+
+def test_derivados_depo_cero_validado_no_es_ausencia():
+    grupo = dict(tasa_intercambio_calculada_cruda="0",
+                 estado_tasa_as4="VALIDADA_CON_PERSISTENCIA")
+    assert _derivados_depo([grupo])["tasa_intercambio_calculada_cruda"] == "0"
+    assert _derivados_depo([])["tasa_intercambio_calculada_cruda"] is None

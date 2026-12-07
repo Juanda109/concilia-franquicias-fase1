@@ -9,6 +9,7 @@ import os
 import re
 
 from app.services.fase2 import visa_host_inc020 as inc
+from app.services.fase2 import trazabilidad_vss_fix08 as traza_vss
 from app.services.fase2.integracion_vss_inc018 import integrar_vss, convertir_cop
 from app.services.fase2.parser_vss_integral_inc018 import ErrorVSSIntegral
 from app.services.fase2.visa_ss_international_f2 import leer_ss_cursor, comparar_ss_vss, resumir_ss
@@ -89,6 +90,7 @@ def construir(jornada,fecha,*,control_vss,contenido,estado_vss,trm,trm_estado,ho
             estado_vss=VALIDO
     vss=_control_vss(estado_vss,control_vss,visa)
     vss['motivo']=motivo
+    vss['cobertura_documental']=traza_vss.construir(control_vss,contenido,visa) if control_vss is not None else None
     ss=deepcopy(ss)
     ss['control_vss']=(comparar_ss_vss(ss,visa,contenido) if visa is not None else
         dict(estado='VSS_NO_VALIDADO',ftsre=None,fecha_reporte=None,importe_ss_usd=None,
@@ -113,6 +115,7 @@ def _validar_trm(m,j,f):
 def _validar_vss(v,t):
     _exigir(v['estado'] in ESTADOS_VSS and v.get('certificado') is False,'Estado VSS incompatible')
     c=v['control_persistencia']; r=v['resumen_monetario']
+    traza_vss.validar(v)
     if v['estado'] in (VALIDO,'VSS_BLOQUEADO_DOCUMENTAL'):
         _exigir(c and c.get('estado')==PARIDAD and c.get('certificado') is False
                 and _id(c.get('id_archivo')) and c['id_archivo']==v['id_archivo']
@@ -250,7 +253,28 @@ def agregar_hojas(libro,modelo):
     for f,z in h.get('host',{}).items():
         for cuenta,x in z['cuentas'].items():
             for r in x['lineas']:d.append(['LINEA',f,cuenta,x['estado'],r['id_archivo'],r['linea'],r['fecha_movimiento'],r['centro'],r['clacon'],r['debe_host_no_atribuido_cop'],r['haber_host_no_atribuido_cop'],r['saldo_inicial_host_no_atribuido_cop'],r['sintetico']])
-    for hoja in (a,b,d):
+    e=libro.create_sheet('VSS COBERTURA');e.append(['Tipo','Archivo','SHA256','Reporte','Pagina','Linea documental','Control','Estado / valor','Unidad'])
+    cobertura=v.get('cobertura_documental') or {}
+    if cobertura:
+        for k in ('filas_coincidentes','paginas_encontradas','paginas_con_identidad_incompleta','paginas_con_controles_incompletos','validacion_integral'):
+            e.append(['RESUMEN',v['id_archivo'],cobertura['checksum_sha256'],None,None,None,k,cobertura[k],None])
+        for p in cobertura['paginas']:
+            prefijo=['PAGINA',v['id_archivo'],cobertura['checksum_sha256'],p['reporte'],p['pagina'],p['linea_cabecera']]
+            for k in ('campos_ausentes','campos_contradictorios'):
+                e.append([*prefijo,k,' | '.join(p[k]),None])
+            for k, lineas in p['controles'].items():
+                e.append([*prefijo,k,' | '.join(map(str,lineas)),'LINEAS_TEXTO_DOCUMENTAL'])
+        for n in cobertura['netos_control']:
+            e.append(['CONTROL_MONETARIO',v['id_archivo'],cobertura['checksum_sha256'],n['reporte'],n['pagina'],n['linea_origen'],'Liquidacion neta firmada',n['valor_firmado'],'USD'])
+        venta=cobertura['ventas_control']
+        if venta is not None:
+            e.append(['CONTROL_MONETARIO',v['id_archivo'],cobertura['checksum_sha256'],'VSS-120',1,venta['linea_origen'],'Ventas firmadas',venta['valor_firmado'],'COP'])
+        for p in cobertura['medidas_por_pagina']:
+            for k in ('clearing_neto','credito_usd','debito_usd','neto_usd'):
+                e.append(['MEDIDA',v['id_archivo'],cobertura['checksum_sha256'],'VSS-120',p['pagina'],p['linea_total'],k,p[k],p['moneda_clearing'] if k=='clearing_neto' else 'USD'])
+    else:
+        e.append(['RESUMEN',None,None,None,None,None,'Estado VSS',v.get('estado'),None])
+    for hoja in (a,b,d,e):
         for row in hoja:
             for celda in row:
                 if isinstance(celda.value,str):celda.data_type='s'

@@ -2,6 +2,7 @@
 
 import re
 from decimal import Decimal
+from app.services.fase2.motor_pmd_inc58 import decimal_exacto
 
 PATRON = re.compile(
     r"^\s*=\s*\+?\s*IFERROR\s*\(\s*"
@@ -38,6 +39,16 @@ def comparar_cantidad(fila_catalogo, fila_pmd, lado):
         "certificado": False,
     }
 
+    if cantidad_pmd is not None:
+        try:
+            cantidad = decimal_exacto(cantidad_pmd)
+            if cantidad < 0 or cantidad != cantidad.to_integral_value():
+                raise ValueError("Cantidad no entera o negativa")
+        except ValueError:
+            resultado["estado"] = "CANTIDAD_PMD_INVALIDA"
+            resultado["cantidad_pmd"] = None
+            return resultado
+
     if literal is None:
         resultado["estado"] = "CANTIDAD_VACIA"
         return resultado
@@ -67,7 +78,10 @@ def comparar_cantidad(fila_catalogo, fila_pmd, lado):
         return resultado
 
     try:
-        fijo = Decimal(str(literal))
+        fijo = decimal_exacto(literal)
+        if fijo < 0 or fijo != fijo.to_integral_value():
+            resultado["estado"] = "CANTIDAD_FIJA_INVALIDA"
+            return resultado
         pmd = (
             Decimal(str(cantidad_pmd))
             if cantidad_pmd is not None else None

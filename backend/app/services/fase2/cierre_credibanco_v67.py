@@ -524,7 +524,7 @@ def agrupar_host(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
     return salida
 
 
-def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]], *, por_comision=False) -> list[dict]:
+def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]], *, por_comision=False, por_cuenta_880=False) -> list[dict]:
     """Agregados crudos por una sola familia, sin sumar familias entre si.
 
     B = cantidad de registros persistidos (COUNT(*), no COUNT(TIPO)
@@ -532,7 +532,10 @@ def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]], *, 
     su propia medida; no se sustituye TII por comision ni por VL_INTERC.
     """
     grupos: dict[str, dict[str, Any]] = {}
-    campo_clave = 'cuentas_comisiones' if por_comision else 'cuenta'
+    if por_comision and por_cuenta_880:
+        raise ValueError('Seleccionar una sola familia de agregacion')
+    campo_clave = ('cuentas_comisiones' if por_comision else
+                   'cuenta_880' if por_cuenta_880 else 'cuenta')
     medidas = (('total_comision', 'nulos_comision'), ('total_tii', 'nulos_tii')) if por_comision else (
         ('total_valor', 'nulos_total'), ('total_intercambio', 'nulos_interc'))
     for fila in filas:
@@ -612,12 +615,16 @@ def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]], *, 
     return salida
 
 
+_DEPO_TD_NO_PROVISTO = object()
+
+
 def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[str, Any]],
     canje: Sequence[Mapping[str, Any]], depo: Sequence[Mapping[str, Any]],
     carta: Sequence[Mapping[str, Any]], host: Sequence[Mapping[str, Any]],
     evidencia_l6: Sequence[Mapping[str, Any]] = (),
     aprobacion_l8: Mapping[str, Any] | None = None,
-    reglas_cruce: Sequence[Mapping[str, Any]] = ()) -> dict:
+    reglas_cruce: Sequence[Mapping[str, Any]] = (),
+    depo_td=_DEPO_TD_NO_PROVISTO) -> dict:
     """Resultado puro independiente de Excel, base de datos e interfaz."""
     id_jornada = _numero_entero(jornada.get("id_jornada"), "id_jornada")
     fecha = str(jornada["fecha_contable"])
@@ -651,16 +658,49 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     # Verificacion de integridad de F1: nunca cruzar una fila que pertenezca
     # a una fecha o tipo de insumo distinto del archivo aprobado en jornada.
     tipo_por_archivo = {ident: tipo for tipo, ident in validos_por_tipo.items()}
-    canje_ok = []
+    # La marca PROCESADO no acredita por si sola el detalle completo.
+    # total_registros se fija en F1 con len(registros) al persistir el detalle.
+    # Contar todas las filas, incluso sin concepto; las familias se solapan.
+    filas_canje = defaultdict(list)
+    rechazados = set()
     for f in canje:
         identificador = f.get("id_archivo")
         if identificador not in ids_canje:
             continue
+        cantidad = f.get("cantidad")
         if (f.get("tipo_archivo") != tipo_por_archivo.get(identificador) or
-            (f.get("fecha_contable") is not None and str(f["fecha_contable"]) != fecha)):
+                f.get("fecha_contable") is None or str(f["fecha_contable"]) != fecha or
+                type(cantidad) is not int or cantidad <= 0):
+            rechazados.add(identificador)
             pendientes.append({"codigo": "CANJE_FILA_INCONSISTENTE", "detalle": str(identificador)})
             continue
-        canje_ok.append(f)
+        filas_canje[identificador].append(f)
+    cobertura_archivos = []
+    ids_canje_verificados = set()
+    for tipo in ("CAET", "CANT"):
+        if tipo not in validos_por_tipo:
+            continue
+        identificador = validos_por_tipo[tipo]
+        declarado = por_tipo[tipo][0].get("total_registros")
+        observado = sum(f["cantidad"] for f in filas_canje[identificador])
+        completo = (type(declarado) is int and declarado >= 0 and declarado == observado
+                    and identificador not in rechazados)
+        cobertura_archivos.append({"insumo": tipo, "id_archivo": identificador,
+            "declarados": declarado, "registros_validos": observado,
+            "filas_inconsistentes": identificador in rechazados, "completa": completo})
+        if completo:
+            ids_canje_verificados.add(identificador)
+        else:
+            pendientes.append({"codigo": "CANJE_COBERTURA_REGISTROS_INCONSISTENTE",
+                               "detalle": str(identificador)})
+    cobertura_canje = {"completa": len(ids_canje_verificados) == 2,
+                       "archivos": cobertura_archivos,
+                       "unidad": "REGISTROS_PERSISTIDOS_COUNT_STAR",
+                       "certificado": False}
+    # Rechazar el archivo completo, no solo el grupo inconsistente.
+    canje_ok = [f for f in canje if f.get("id_archivo") in ids_canje_verificados]
+    ids_para_cruces = {t: i for t, i in validos_por_tipo.items()
+                      if t not in ("CAET", "CANT") or i in ids_canje_verificados}
     depo_ok = []
     for f in depo:
         identificador = f.get("id_archivo")
@@ -670,6 +710,27 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
             pendientes.append({"codigo": "DEPO_FILA_FECHA_INCONSISTENTE", "detalle": str(identificador)})
             continue
         depo_ok.append(f)
+    # The PostgreSQL adapter always supplies the individual reading, even
+    # when no DEPO file qualifies. Legacy pure callers remain diagnostic.
+    cobertura_depo = None
+    depo_literal = None
+    depo_as4_bloqueada = False
+    if depo_td is not _DEPO_TD_NO_PROVISTO:
+        from app.services.fase2.clasificacion_depo_integral import (
+            controlar_cobertura_persistida, vincular_cobertura)
+        a = por_tipo['DEPO'][0] if ids_depo else None
+        cobertura_depo = controlar_cobertura_persistida(a, depo, depo_td, jornada['fecha_contable'])
+        depo_literal = vincular_cobertura(depo_td, cobertura_depo)
+        if not cobertura_depo['completa']:
+            depo_ok = []
+            ids_para_cruces.pop('DEPO', None)
+            pendientes.append({'codigo': 'DEPO_COBERTURA_REGISTROS_INCONSISTENTE',
+                               'detalle': '|'.join(cobertura_depo['motivos'])})
+        elif depo_literal['familias']['DE']['bloqueos']:
+            # A matching grouped AS4 total can conceal errors that cancel.
+            depo_as4_bloqueada = True
+            pendientes.append({'codigo': 'DEPO_AS4_POR_REGISTRO_PENDIENTE',
+                               'detalle': '|'.join(depo_literal['familias']['DE']['bloqueos'])})
     carta_ok = []
     for f in carta:
         identificador = f.get("id_archivo")
@@ -691,8 +752,8 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     if len(ids_canje) != 2:
         l3 = _resumen_estado("FALTAN_CAET_CANT_PROCESADOS", valor=None, certificado=False)
     else:
-        l3 = (calcular_l3_canje(canje_ok, ids_canje) if len(canje_ok) == len([x for x in canje if x.get("id_archivo") in ids_canje])
-              else _resumen_estado("CANJE_ORIGEN_INCONSISTENTE", valor=None, certificado=False))
+        l3 = (calcular_l3_canje(canje_ok, ids_canje) if cobertura_canje["completa"]
+              else _resumen_estado("CANJE_COBERTURA_INCOMPLETA", valor=None, certificado=False))
     id_carta = validos_por_tipo.get("CARTA_COMPENSACION")
     filas_carta = [f for f in carta_ok if f.get("id_archivo") == id_carta] if id_carta else []
     posicion = (control_posicion_carta(filas_carta) if id_carta else
@@ -706,6 +767,10 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     if any(p['codigo'] == 'CARTA_FILA_FECHA_INCONSISTENTE' for p in pendientes):
         l8 = _resumen_estado('CARTA_ORIGEN_INCONSISTENTE', l8=None, certificado=False)
     control_depo = agrupar_depo(depo_ok, ids_depo)
+    if depo_as4_bloqueada:
+        for g in control_depo:
+            g['tasa_intercambio_calculada_cruda'] = None
+            g['estado_tasa_as4'] = 'PENDIENTE_VALIDACION_AS4_POR_REGISTRO'
     movimientos_host = agrupar_host(host_ok, ids_host)
     # La muestra Host disponible en V67 incluye HA32 sin concepto explicito:
     # no inferir procedencia real de un registro por ausencia de etiqueta.
@@ -731,7 +796,7 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
                             "detalle": "No convertir codigo S u otros a 00 de manera automatica"})
     cruces_diagnosticos = evaluar_reglas_cruce(reglas_cruce,
         canje=canje_ok, depo=depo_ok, carta=carta_ok, host=movimientos_host,
-        ids_validos=validos_por_tipo)
+        ids_validos=ids_para_cruces, depo_as4_bloqueada=depo_as4_bloqueada)
     for r in cruces_diagnosticos:
         if r["estado"] not in ("COINCIDE_DIAGNOSTICO_NO_CERTIFICADO", "DIFERENCIA_DIAGNOSTICA_NO_CERTIFICADA"):
             pendientes.append({"codigo":"CRUCE_REGLADO_PENDIENTE", "detalle":f"{r['id_regla']}: {r['estado']}"})
@@ -739,7 +804,9 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     from app.services.fase2.visa_cuentas_origen_v7 import construir_origen_visa
     visa_cuentas = construir_origen_visa(canje=canje_ok, depo=control_depo,
         ids_validos=validos_por_tipo, cuentas_activas=cargar_cuentas_host(),
-        inconsistencias={int(p["detalle"]) for p in pendientes if p["codigo"] in ("CANJE_FILA_INCONSISTENTE", "DEPO_FILA_FECHA_INCONSISTENTE")})
+        inconsistencias=(ids_canje - ids_canje_verificados) |
+            (ids_depo if (cobertura_depo is not None and not cobertura_depo['completa']) or depo_as4_bloqueada else set()) |
+            {int(p["detalle"]) for p in pendientes if p["codigo"] == "DEPO_FILA_FECHA_INCONSISTENTE"})
     return {"id_jornada": id_jornada, "fecha_contable": fecha,
         "visa_cuentas_origen_v7": visa_cuentas,
         "alcance": list(TIPOS), "estado": "CIERRE_FUNCIONAL_PENDIENTE_VALIDACIONES",
@@ -749,9 +816,13 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
                                 "L6_evidencia": evidencia_l6_resultado,
                                 "L6_fuente_aprobada": l8.get("l6"), "L8_diferencia": l8},
         "depo_agregados_crudos": control_depo,
+        **({'control_cobertura_depo': cobertura_depo} if cobertura_depo is not None else {}),
+        **({'depo_inc021': depo_literal} if depo_literal is not None else {}),
         # TOTALES diagnosticos derivados de la persistencia de CAET/CANT.
         # No implica homologacion contable ni certificacion.
+        "control_cobertura_canje": cobertura_canje,
         "totales_diagnosticos": construir_totales_diagnosticos_canje(canje_ok),
+        "totales_diagnosticos_cuenta_880": construir_totales_diagnosticos_canje(canje_ok, por_cuenta_880=True),
         "totales_diagnosticos_comisiones": construir_totales_diagnosticos_canje(canje_ok, por_comision=True),
         "host_por_cuenta_y_fuente": movimientos_host,
         "cruces_host_credibanco_diagnosticos": cruces_diagnosticos,
@@ -773,7 +844,7 @@ def evaluar_reglas_cruce(reglas: Sequence[Mapping[str, Any]], *,
                          depo: Sequence[Mapping[str, Any]],
                          carta: Sequence[Mapping[str, Any]],
                          host: Sequence[Mapping[str, Any]],
-                         ids_validos: Mapping[str, int]) -> list[dict]:
+                         ids_validos: Mapping[str, int], depo_as4_bloqueada: bool = False) -> list[dict]:
     """Calcula diferencias solo con parametros explícitos aprobados.
 
     Una coincidencia es diagnostica, no asiento ni certificacion, pues el
@@ -801,6 +872,8 @@ def evaluar_reglas_cruce(reglas: Sequence[Mapping[str, Any]], *,
         campo=r.get("campo_importe")
         if insumo not in CAMPOS_ORIGEN or campo not in CAMPOS_ORIGEN[insumo]:
             salidas.append({**base,"estado":"CAMPO_ORIGEN_NO_PERMITIDO"});continue
+        if insumo == "DEPO" and campo == "tasa_intercambio_cruda" and depo_as4_bloqueada:
+            salidas.append({**base,"estado":"DEPO_AS4_POR_REGISTRO_PENDIENTE"});continue
         if insumo not in ids_validos or r.get("fuente_host") not in FUENTES_HOST or r["fuente_host"] not in ids_validos:
             salidas.append({**base,"estado":"FUENTES_NO_DISPONIBLES"});continue
         cuenta=_texto(r.get("cuenta_host")); centro=_texto(r.get("centro_host"))

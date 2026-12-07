@@ -13,6 +13,10 @@ FECHA = date(2026, 11, 12)
 ARCHIVO = {
     "id_archivo": 1,
     "fecha_contable": FECHA,
+    "checksum_sha256": "a"*64,
+    "filas_coincidentes": 1,
+    "estado": "PARIDAD_INTERNA_F1_NO_HOMOLOGADA",
+    "certificado": False,
 }
 
 def estado_trm(trm=None):
@@ -25,6 +29,7 @@ def estado_trm(trm=None):
 
 def confirmacion():
     return {
+        "id_trm": 1,
         "version": 1,
         "fecha_referencia": FECHA.isoformat(),
         "trm_aplicada": "4000.0000",
@@ -32,15 +37,15 @@ def confirmacion():
 
 def ejecutar(estado):
     with (
-        patch.object(api, "recuperar_vss", return_value=(ARCHIVO, "VSS_SIMULADO")),
-        patch.object(api, "consultar_trm_vigente", return_value=estado),
+        patch.object(api, "recuperar_vss", return_value=(ARCHIVO, FECHA, "VSS_SIMULADO", estado)),
+        patch.object(api, "construir", return_value={}),
         patch.object(
             api,
             "integrar_vss",
-            side_effect=lambda **kw: kw["trm_confirmada"],
+            side_effect=lambda **kw: {"trm_confirmada": kw["trm_confirmada"]},
         ),
     ):
-        return api.consultar_visa_documental(JORNADA)
+        return api.consultar_visa_documental(JORNADA)["trm_confirmada"]
 
 def test_sin_trm():
     assert ejecutar(estado_trm()) is None
@@ -67,10 +72,9 @@ def test_fecha_contable_incorrecta():
 
 def test_error_postgresql():
     with (
-        patch.object(api, "recuperar_vss", return_value=(ARCHIVO, "VSS_SIMULADO")),
         patch.object(
             api,
-            "consultar_trm_vigente",
+            "recuperar_vss",
             side_effect=OperationalError("Fallo simulado"),
         ),
     ):

@@ -76,6 +76,7 @@ def test_tii_cobertura_incompleta():
 def test_tii_propagacion_reporte_no_certifica():
     r = reporte.construir({'id_jornada': 1, 'fecha_contable': '2026-11-30', 'certificado': False,
         'insumos': [{'insumo': t, 'estado': 'PROCESADO_FECHA_VALIDADA'} for t in ('CAET', 'CANT')],
+        'control_cobertura_canje': {'completa': True},
         'totales_diagnosticos_comisiones': agregados(grupo())}, {'reglas': [regla('F89')]})
     f = next(x for x in r['filas'] if x['fila_plantilla'] == 89)
     assert f['valor_origen'] == '10.15' and f['cantidad_operaciones'] is None

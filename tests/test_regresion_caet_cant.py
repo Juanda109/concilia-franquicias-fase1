@@ -1,6 +1,7 @@
 ﻿import pytest
 
 from app.parsers import caet, cant
+from app.parsers.canje_tii_f1 import ErrorTII
 
 
 @pytest.mark.parametrize("modulo", [caet, cant])
@@ -44,7 +45,7 @@ def test_comision_operaciones_exitosas(
     "tipo,tx,total,interc,esperado",
     [
         ("CREDITO", "26", "20000", 5000, 15000),
-        ("CREDITO", "26", "20000", None, 20000),
+        ("CREDITO", "26", "20000", 0, 20000),
         ("DEBITO", "26", "20000", 5000, None),
         ("CREDITO", "02", "20000", 5000, None),
     ]
@@ -55,6 +56,15 @@ def test_tii_recibida(
     assert modulo._tii_recibida(
         tipo, tx, total, interc
     ) == esperado
+
+
+@pytest.mark.parametrize("modulo", [caet, cant])
+@pytest.mark.parametrize("campo", ["VL_TOTAL", "VL_INTERC"])
+def test_tii_recibida_rechaza_operando_ausente(modulo, campo):
+    total, interc = (None, 5000) if campo == "VL_TOTAL" else ("20000", None)
+    with pytest.raises(ErrorTII, match=campo) as error:
+        modulo._tii_recibida("CREDITO", "26", total, interc)
+    assert error.value.codigo == "TII_OPERANDO_INVALIDO"
 
 
 @pytest.mark.parametrize("modulo", [caet, cant])

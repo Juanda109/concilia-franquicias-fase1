@@ -10,6 +10,7 @@ def _archivo(tipo, ident):
         "fecha_contable": "2026-11-10",
         "estado_archivo": "PROCESADO",
         "estado_insumo": "PROCESADO",
+        "total_registros": {"CAET": 0, "CANT": 4}.get(tipo),
     }
 
 

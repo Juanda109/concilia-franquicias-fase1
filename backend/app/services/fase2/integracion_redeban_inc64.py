@@ -8,7 +8,7 @@ from copy import deepcopy
 from app.services.fase2.contrato_maestro_inc39 import COLUMNAS
 
 ESTADOS = frozenset({
-    "CALCULO_DIAGNOSTICO", "OPERANDOS_NO_RESUELTOS",
+    "CALCULO_DIAGNOSTICO", "OPERANDOS_NO_RESUELTOS", "VALOR_AUSENTE",
     "FORMULA_EXCEPCIONAL_PENDIENTE", "PARTIDA_MANUAL_NO_HOMOLOGADA",
 })
 
