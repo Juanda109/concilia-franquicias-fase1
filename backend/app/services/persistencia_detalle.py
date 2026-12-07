@@ -255,6 +255,9 @@ def persistir_detalle(id_archivo):
                         raise DetalleError(
                             'Controles incompletos o inconsistentes'
                         )
+                if tipo == 'CARTA_COMPENSACION':
+                    from app.services.fase2.carta_persistencia_v4 import persistir_en_transaccion
+                    persistir_en_transaccion(cur,id_archivo,id_jornada_bloqueada)
                 return {'id_archivo':id_archivo,'tipo':tipo,'registros':existentes,'idempotente':True}
             if tipo in ('CAET','CANT'):
                 columnas=['id_archivo','tipo_archivo','fecha_contable','linea_origen','correlation_id',*CAMPOS_CANJE]
@@ -487,6 +490,9 @@ def persistir_detalle(id_archivo):
                             corr,
                         )
                     )
+            if tipo == 'CARTA_COMPENSACION':
+                from app.services.fase2.carta_persistencia_v4 import persistir_en_transaccion
+                persistir_en_transaccion(cur,id_archivo,id_jornada_bloqueada)
             if tipo in ('CAET','CANT','DEPO','CARTA_COMPENSACION','PMD','VSS','VISA_SS_INTERNATIONAL') and estado=='RECIBIDO':
                 cur.execute("UPDATE con_archivo_carga SET estado='PROCESADO',total_registros=%s WHERE id_archivo=%s AND estado='RECIBIDO'",(len(registros),id_archivo))
                 if cur.rowcount!=1: raise DetalleError('No se actualizo archivo')

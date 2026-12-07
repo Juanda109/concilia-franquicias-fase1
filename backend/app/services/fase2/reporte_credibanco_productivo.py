@@ -11,6 +11,7 @@ from pathlib import Path
 import json
 
 from app.services.fase2.cierre_credibanco_pg_v67 import ejecutar as ejecutar_v67
+from app.services.fase2.conceptos_credibanco import construir_conceptos
 
 CATALOGO = Path(__file__).resolve().parents[4] / "catalogo_credibanco_inc44.json"
 
@@ -350,6 +351,7 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
             "diferencia_homologada", "estado_conciliacion", "motivo", "certificable",
         ],
         "filas": filas,
+        "conceptos_detalle": construir_conceptos(filas, totales, depo),
         "resumen": resumen,
         "fuentes_host": informe_v67.get("host_por_cuenta_y_fuente", []),
         "pendientes_reales": informe_v67.get("pendientes", []),
@@ -359,4 +361,8 @@ def construir(informe_v67: dict, catalogo: dict | None = None) -> dict:
 
 
 def consultar(id_jornada: int) -> dict:
-    return construir(ejecutar_v67(id_jornada))
+    resultado = construir(ejecutar_v67(id_jornada))
+    from app.services.fase2.carta_integracion_v6 import consultar as consultar_carta
+    resultado["carta_monetaria"] = consultar_carta(id_jornada)
+    resultado["conceptos_detalle"] += construir_conceptos([], [], [], resultado["carta_monetaria"])
+    return resultado

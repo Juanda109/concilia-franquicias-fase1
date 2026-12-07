@@ -1,4 +1,7 @@
-﻿from datetime import date
+import logging
+
+logger = logging.getLogger("uvicorn.error")
+from datetime import date
 from pydantic import BaseModel
 from fastapi import APIRouter
 from fastapi import HTTPException
@@ -35,7 +38,10 @@ def listar_jornadas():
                     "jornadas": cur.fetchall()
                 }
 
-    except (OperationalError, KeyError):
+    except (OperationalError, KeyError) as exc:
+        logger.error("Jornadas: fallo de acceso PostgreSQL (%s; SQLSTATE=%s)", type(exc).__name__, getattr(exc, "sqlstate", None))
+        if isinstance(exc, KeyError) and exc.args and exc.args[0] in {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}:
+            logger.error("Variable de conexion ausente: %s", exc.args[0])
         raise HTTPException(
             status_code=503,
             detail="Base de datos no disponible"
@@ -75,7 +81,10 @@ def obtener_jornada(id_jornada: int):
 
                 return jornada
 
-    except (OperationalError, KeyError):
+    except (OperationalError, KeyError) as exc:
+        logger.error("Jornadas: fallo de acceso PostgreSQL (%s; SQLSTATE=%s)", type(exc).__name__, getattr(exc, "sqlstate", None))
+        if isinstance(exc, KeyError) and exc.args and exc.args[0] in {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}:
+            logger.error("Variable de conexion ausente: %s", exc.args[0])
         raise HTTPException(
             status_code=503,
             detail="Base de datos no disponible"
@@ -128,7 +137,10 @@ def obtener_insumos_jornada(id_jornada: int):
                     "insumos": insumos
                 }
 
-    except (OperationalError, KeyError):
+    except (OperationalError, KeyError) as exc:
+        logger.error("Jornadas: fallo de acceso PostgreSQL (%s; SQLSTATE=%s)", type(exc).__name__, getattr(exc, "sqlstate", None))
+        if isinstance(exc, KeyError) and exc.args and exc.args[0] in {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}:
+            logger.error("Variable de conexion ausente: %s", exc.args[0])
         raise HTTPException(
             status_code=503,
             detail="Base de datos no disponible"
@@ -165,7 +177,10 @@ def crear_jornada(payload: CrearJornadaRequest):
             detail="Ya existe una jornada para esta fecha contable"
         )
 
-    except (OperationalError, KeyError):
+    except (OperationalError, KeyError) as exc:
+        logger.error("Jornadas: fallo de acceso PostgreSQL (%s; SQLSTATE=%s)", type(exc).__name__, getattr(exc, "sqlstate", None))
+        if isinstance(exc, KeyError) and exc.args and exc.args[0] in {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}:
+            logger.error("Variable de conexion ausente: %s", exc.args[0])
         raise HTTPException(
             status_code=503,
             detail="Base de datos no disponible"
@@ -234,7 +249,10 @@ def inicializar_jornada(
             detail="No fue posible inicializar la jornada"
         )
 
-    except (OperationalError, KeyError):
+    except (OperationalError, KeyError) as exc:
+        logger.error("Jornadas: fallo de acceso PostgreSQL (%s; SQLSTATE=%s)", type(exc).__name__, getattr(exc, "sqlstate", None))
+        if isinstance(exc, KeyError) and exc.args and exc.args[0] in {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}:
+            logger.error("Variable de conexion ausente: %s", exc.args[0])
         raise HTTPException(
             status_code=503,
             detail="Base de datos no disponible"

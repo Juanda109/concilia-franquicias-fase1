@@ -305,3 +305,181 @@ router_ensayo_v22 = APIRouter(
 def conciliacion_ensayo_v22():
     from app.services.fase2.servicio_v22 import obtener_ensayo
     return obtener_ensayo()
+
+
+# PRUEBA6606_API_V2: endpoint diagnostico, nunca certifica ni escribe.
+@router.get('/6606/paridad-sintetica-maestro', include_in_schema=False)
+def paridad_sintetica_maestro_6606():
+    from decimal import Decimal
+    from app.services.fase2.repositorio_pmd_inc58 import leer_jornada
+    from app.services.fase2.integracion_redeban_host_inc68 import leer_host_jornada
+    mapa = {'1.7':'196095001828','1.8':'196095001829',
+            '1.5':'299095240','1.6':'299095508',
+            '1.9':'299095866','1.4':'299095883'}
+    esperado = {'1.7':Decimal('170000'),'1.8':Decimal('-60000'),
+                '1.5':Decimal('80000'),'1.6':Decimal('-35000'),
+                '1.9':Decimal('15000'),'1.4':Decimal('-200000')}
+    pmd = leer_jornada(6606)
+    fecha, host, estado = leer_host_jornada(6606)
+    if str(fecha) != '2026-11-12' or estado != 'HOST_DISPONIBLE':
+        raise HTTPException(409, 'Jornada o Host de prueba no disponible')
+    niveles = {str(x['NIVEL']):x for x in pmd}
+    if len(pmd) != 9 or len(niveles) != 9 or len(host) != 27:
+        raise HTTPException(409, 'Conteos de prueba cambiaron')
+    from collections import defaultdict
+    # RECON_F2_005_TRES_HOST_ESTRUCTURADOS
+    fuentes = ('HA22', 'HA26', 'HA32')
+    netos = defaultdict(lambda: Decimal('0'))
+    movimientos = defaultdict(int)
+
+    for r in host:
+        fuente = str(r['fuente'])
+        if fuente not in fuentes:
+            raise HTTPException(409, 'Fuente Host inesperada')
+
+        if (
+            str(r['fecha_contable']) != '2026-11-12'
+            or str(r['centro']).zfill(4) != '0017'
+        ):
+            raise HTTPException(409, 'Host fuera de fecha o centro')
+
+        clave = (str(r['cuenta']), fuente)
+        netos[clave] += (
+            Decimal(str(r['debe']))
+            - Decimal(str(r['haber']))
+        )
+        movimientos[clave] += 1
+    detalle=[]
+    for nivel, cuenta in mapa.items():
+        if nivel not in niveles: raise HTTPException(409, 'Nivel PMD faltante')
+        p = Decimal(str(niveles[nivel]['TOTAL']))
+        netos_cuenta = {
+            fuente: netos.get((cuenta, fuente))
+            for fuente in fuentes
+        }
+
+        if any(
+            movimientos.get((cuenta, fuente), 0) == 0
+            for fuente in fuentes
+        ):
+            raise HTTPException(
+                409, 'Fuente Host faltante: ' + cuenta
+            )
+
+        if (
+            p != esperado[nivel]
+            or any(
+                netos_cuenta[fuente] != esperado[nivel]
+                for fuente in fuentes
+            )
+        ):
+            raise HTTPException(
+                409, 'La evidencia ya no coincide: ' + nivel
+            )
+
+        h = netos_cuenta['HA22']
+
+        detalle.append({
+            'nivel_pmd': nivel,
+            'cuenta_host': cuenta,
+            'neto_pmd': str(p),
+            'neto_host': str(h),
+            'netos_host': {
+                fuente: str(netos_cuenta[fuente])
+                for fuente in fuentes
+            },
+            'diferencia': str(p - h),
+            'estado': 'COINCIDE_EN_PRUEBA'
+        })
+    pendientes=[]
+    for nivel in ('1.1','1.2','1.3'):
+        if nivel not in niveles: raise HTTPException(409, 'Pendiente PMD faltante')
+        pendientes.append({'nivel_pmd':nivel,'total':str(niveles[nivel]['TOTAL']),
+                           'estado':'SIN_HOMOLOGACION_DE_PRUEBA'})
+    return {'id_jornada':6606,'fecha_contable':'2026-11-12',
+            'modo':'SOLO_PRUEBAS','certificado':False,
+            'detalle':detalle,'pendientes_pmd':pendientes}
+
+# CONCILIA_6606_API_DETALLE_V3: consulta aislada de prueba, sin escritura ni certificacion.
+@router.get('/6606/paridad-detalle-prueba', include_in_schema=False)
+def paridad_detalle_prueba_6606():
+    from decimal import Decimal, InvalidOperation
+    from collections import defaultdict
+    from app.services.fase2.repositorio_pmd_inc58 import leer_jornada
+    from app.services.fase2.integracion_redeban_host_inc68 import leer_host_jornada
+    from app.repositories.database import connection as conexion_bd
+    mapa = {'1.7':'196095001828','1.8':'196095001829','1.5':'299095240',
+            '1.6':'299095508','1.9':'299095866','1.4':'299095883'}
+    esperados = {'1.7':'170000','1.8':'-60000','1.5':'80000','1.6':'-35000',
+                 '1.9':'15000','1.4':'-200000'}
+    with conexion_bd() as conn:
+        with conn.cursor() as cur:
+            cur.execute('SET TRANSACTION READ ONLY')
+            cur.execute('SELECT fecha_contable FROM public.con_jornada WHERE id_jornada=%s',(6606,))
+            jornada=cur.fetchone()
+            if not jornada or str(jornada[0])!='2026-11-12': raise HTTPException(409,'Fecha de jornada no valida')
+    pmd=leer_jornada(6606)
+    fecha,host,estado=leer_host_jornada(6606)
+    if str(fecha)!='2026-11-12' or estado!='HOST_DISPONIBLE' or len(pmd)!=9 or len(host)!=27:
+        raise HTTPException(409,'Evidencia de prueba no disponible o modificada')
+    niveles={str(f['NIVEL']):f for f in pmd}
+    if len(niveles)!=9: raise HTTPException(409,'Niveles duplicados')
+    por_cuenta=defaultdict(list)
+    for r in host:
+        if r.get('fuente')!='HA22': continue
+        if str(r.get('fecha_contable'))!='2026-11-12' or str(r.get('centro')).zfill(4)!='0017':
+            raise HTTPException(409,'Movimiento Host fuera de alcance')
+        por_cuenta[str(r['cuenta'])].append(r)
+    detalle=[]
+    try:
+        for nivel,cuenta in mapa.items():
+            f=niveles[nivel]; debito=Decimal(str(f['DEBITO_NETO'])); credito=Decimal(str(f['CREDITO_NETO']))
+            neto=debito-credito; movimientos=por_cuenta.get(cuenta,[])
+            if not movimientos: raise HTTPException(409,'Sin movimientos Host para '+cuenta)
+            neto_host=sum((Decimal(str(m['debe']))-Decimal(str(m['haber'])) for m in movimientos),Decimal('0'))
+            if not all(x.is_finite() for x in (debito,credito,neto,neto_host)) or neto!=Decimal(esperados[nivel]) or neto_host!=neto or Decimal(str(f['TOTAL']))!=neto:
+                raise HTTPException(409,'Importes de prueba cambiaron: '+nivel)
+            detalle.append({'nivel_pmd':nivel,'cuenta_host':cuenta,'id_archivo_pmd':f['id_archivo'],
+                'linea_pmd':f.get('numero_linea'),'debito_pmd':str(debito),'credito_pmd':str(credito),
+                'neto_pmd':str(neto),'neto_host':str(neto_host),'diferencia':str(neto-neto_host),
+                'estado':'COINCIDE_EN_PRUEBA','movimientos_host':[
+                    {k:(str(m[k]) if m.get(k) is not None else None) for k in ('fuente','id_archivo','linea','fecha_contable','debe','haber')} for m in movimientos]})
+    except (KeyError,InvalidOperation,TypeError,ValueError) as exc:
+        raise HTTPException(409,'Evidencia de prueba invalida') from exc
+    # RECON_F2_005_CIERRE_TRES_FUENTES_V2
+    # Netos por cuenta y fuente; nunca sumar HA22/HA26/HA32 entre si.
+    fuentes=('HA22','HA26','HA32')
+    netos_fuentes=defaultdict(lambda: defaultdict(lambda: Decimal('0')))
+    conteos_fuentes=defaultdict(lambda: defaultdict(int))
+    for movimiento in host:
+        fuente=str(movimiento.get('fuente',''))
+        if fuente not in fuentes:
+            continue
+        if (str(movimiento.get('fecha_contable'))!='2026-11-12' or
+                str(movimiento.get('centro')).zfill(4)!='0017'):
+            raise HTTPException(409,'Movimiento Host fuera de fecha o centro')
+        cuenta=str(movimiento['cuenta'])
+        netos_fuentes[cuenta][fuente] += (Decimal(str(movimiento['debe'])) -
+                                         Decimal(str(movimiento['haber'])))
+        conteos_fuentes[cuenta][fuente] += 1
+    for fila in detalle:
+        cuenta=fila['cuenta_host']
+        p=Decimal(fila['neto_pmd'])
+        por_fuente={}
+        for fuente in fuentes:
+            cantidad=conteos_fuentes[cuenta][fuente]
+            if not cantidad:
+                por_fuente[fuente]={'neto':None,'diferencia':None,'movimientos':0}
+            else:
+                neto=netos_fuentes[cuenta][fuente]
+                por_fuente[fuente]={'neto':str(neto),'diferencia':str(p-neto),
+                                    'movimientos':cantidad}
+        fila['fuentes_host']=por_fuente
+        fila['resultado_monetario'] = (
+            'PENDIENTE_CONCILIACION' if any(v['neto'] is None for v in por_fuente.values())
+            else 'CONCILIADO' if all(Decimal(v['diferencia']) == 0 for v in por_fuente.values())
+            else 'CON_DIFERENCIA'
+        )
+    pendientes=[{'nivel_pmd':n,'neto_pmd':str(niveles[n]['TOTAL']),'estado':'SIN_HOMOLOGACION_DE_PRUEBA'} for n in ('1.1','1.2','1.3')]
+    return {'id_jornada':6606,'fecha_contable':'2026-11-12','modo':'SOLO_PRUEBAS',
+            'certificado':False,'detalle':detalle,'pendientes_pmd':pendientes}

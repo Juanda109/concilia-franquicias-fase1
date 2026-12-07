@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -147,6 +148,15 @@ def _ejecutar_lote(*, limite=100, ejecutar=False):
                 "codigo": clasificacion["codigo"],
                 "reintentable": clasificacion["reintentable"],
             })
+
+    root = os.getenv("CONCILIA_HOST_BATCH_PATH")
+    if root:
+        from app.batch.technical_reports import scan
+        resumen["reportes_tecnicos"] = scan(root, ejecutar=ejecutar, limite=limite)
+        resumen["fallidos"] += sum(r["estado"] == "ERROR" for r in resumen["reportes_tecnicos"])
+        if ejecutar:
+            from app.batch.technical_versions import process_versions
+            resumen["versiones_tecnicas"] = process_versions(limite=limite)
 
     fin = datetime.now(timezone.utc)
 

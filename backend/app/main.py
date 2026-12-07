@@ -84,6 +84,58 @@ app.include_router(consolidacion_router)
 app.include_router(archivos_router)
 app.include_router(franquicias_router)
 app.include_router(detalle_archivos_router)
+
+
+# RECON_F2_008_CONTROL_ENDPOINTS_PRUEBA
+# Rutas sinteticas habilitadas exclusivamente por configuracion.
+import os
+
+if (
+    os.getenv("DB_NAME") == "concilia_test"
+    and os.getenv("CONCILIA_ENABLE_TEST_ENDPOINTS") == "true"
+):
+    from app.api.reporte_maestro_diagnostico import (
+        paridad_sintetica_maestro_6606,
+        paridad_detalle_prueba_6606,
+    )
+
+    app.add_api_route(
+        "/api/v1/jornadas/6606/paridad-sintetica-maestro",
+        paridad_sintetica_maestro_6606,
+        methods=["GET"],
+        include_in_schema=False,
+    )
+
+    app.add_api_route(
+        "/api/v1/jornadas/6606/paridad-detalle-prueba",
+        paridad_detalle_prueba_6606,
+        methods=["GET"],
+        include_in_schema=False,
+    )
+
+# RECON_F2_008_ROUTER_FILTRADO_V2
+# Excluir endpoints sinteticos del router general.
+# Su registro controlado se realiza arriba.
+_RUTAS_6606 = {
+    "/api/v1/jornadas/6606/paridad-sintetica-maestro",
+    "/api/v1/jornadas/6606/paridad-detalle-prueba",
+}
+
+_rutas_6606_originales = [
+    ruta for ruta in reporte_maestro_router.routes
+    if getattr(ruta, "path", None) in _RUTAS_6606
+]
+
+if len(_rutas_6606_originales) != 2:
+    raise RuntimeError(
+        "Cantidad inesperada de rutas diagnosticas 6606"
+    )
+
+reporte_maestro_router.routes[:] = [
+    ruta for ruta in reporte_maestro_router.routes
+    if getattr(ruta, "path", None) not in _RUTAS_6606
+]
+
 app.include_router(reporte_maestro_router)
 
 
@@ -149,3 +201,60 @@ import os
 if os.getenv("CONCILIA_F2_DIAGNOSTICO_TEST") == "1":
     from app.api.credibanco_f2_prueba_5683 import router as f2_prueba_5683_router
     app.include_router(f2_prueba_5683_router)
+
+
+# INC59 - Reporte Maestro PMD diagnostico
+from app.api.reporte_pmd_inc59 import router as reporte_pmd_inc59_router
+app.include_router(reporte_pmd_inc59_router)
+
+# RECON_F2_013_API_VISA
+from app.api.evidencia_visa_vss_inc013 import router as evidencia_visa_router
+app.include_router(evidencia_visa_router)
+
+# RECON_F2_017_API_TRM_SOLO_LECTURA
+from app.api.trm_visa_inc017 import router as trm_visa_router
+app.include_router(trm_visa_router)
+
+# RECON_F2_017_LOTE8_PROPUESTA_TRM
+from app.api.propuesta_trm_visa_inc017 import (
+    router as propuesta_trm_visa_router,
+)
+app.include_router(propuesta_trm_visa_router)
+
+
+# RECON_F2_018_API_DOCUMENTAL
+from app.api.visa_documental_inc018 import (
+    router as visa_documental_inc018_router,
+)
+app.include_router(visa_documental_inc018_router)
+
+
+# RECON_F2_018_DIAGNOSTICO_VISA_OPT_IN
+import os as _visa_e2e_os
+if (
+    _visa_e2e_os.getenv("CONCILIA_VISA_E2E_DIAGNOSTICO") == "1"
+    and _visa_e2e_os.getenv("DB_NAME") == "concilia_test"
+):
+    from app.api.diagnostico_visa_e2e_inc018 import (
+        router as diagnostico_visa_e2e_router,
+    )
+    app.include_router(diagnostico_visa_e2e_router)
+
+
+# RECON_F2_020_DIAGNOSTICO_VISA_HOST
+from app.api.diagnostico_visa_host_inc020 import (
+    router as diagnostico_visa_host_inc020_router,
+)
+app.include_router(diagnostico_visa_host_inc020_router)
+
+
+# RECON_F2_017 - Confirmacion TRM protegida
+from app.api import confirmar_trm_visa_inc017
+app.include_router(confirmar_trm_visa_inc017.router)
+
+
+
+# INC035 - Exportacion tecnica diaria de solo lectura.
+# TODO: integrar estados funcionales y plantillas definitivas.
+from app.api.exportacion_inc035 import router as exportacion_inc035_router
+app.include_router(exportacion_inc035_router)
