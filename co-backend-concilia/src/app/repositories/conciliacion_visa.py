@@ -10,6 +10,7 @@ from __future__ import annotations
 from app.core.conciliacion_visa import CUENTAS_VISA, construir_conciliacion_visa, validar_captura
 from app.core.host_por_cuenta import FUENTES_HOST
 from app.repositories.cierre_redeban import SQL_HOST_POR_CUENTA, _SQL_ARCHIVOS, _cargar_inventario_host
+from app.repositories.cobertura import leer_cobertura, quitar_incompletos
 
 
 class ConciliacionVisaRepository:
@@ -33,6 +34,9 @@ class ConciliacionVisaRepository:
             archivos: dict[str, list[int]] = {}
             for f in cur.fetchall():
                 archivos.setdefault(f["tipo"], []).append(f["id_archivo"])
+            # Una carga incompleta (filas != TOTAL_REGISTROS) no entra a la conciliacion.
+            cobertura = leer_cobertura(self.conn, archivos)
+            quitar_incompletos(archivos, cobertura)
 
             reportes, detalle = [], []
             if archivos.get("VSS"):
@@ -71,11 +75,13 @@ class ConciliacionVisaRepository:
 
             capturas = self._capturas_vigentes(cur, id_jornada)
 
-        return construir_conciliacion_visa(
+        resultado = construir_conciliacion_visa(
             jornada=jornada, vss_reportes=reportes, vss_detalle=detalle, iss_filas=iss, capturas=capturas,
             host_filas=host_filas, fuentes_procesadas=[t for t in FUENTES_HOST if archivos.get(t)],
             inventario_host=_cargar_inventario_host(),
         )
+        resultado["cobertura"] = cobertura
+        return resultado
 
     @staticmethod
     def _capturas_vigentes(cur, id_jornada: int) -> dict[str, dict]:
