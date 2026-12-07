@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 from typing import Any, Mapping, Sequence
 
 from app.services.fase2.clasificacion_depo_integral import clasificar as clasificar_depo_au
@@ -21,6 +22,7 @@ COMISIONES_L3 = frozenset((
     "017-COMISIONES EXIT. TARJETA DEBITO ONLINE",
     "017-CJE REC VISA NAL VR COM EXIT TC BATC",
 ))
+CONCEPTO_TII_CANJE = "017-TII RECIBIDA EMISOR VISA OP REVER VENTAS"
 CONCEPTOS_DEPO = {
     "017-VR. DEPOSITOS ELECTRONICOS NAL CONSIGNADOS": "196095001838",
     "017-VR. DEPOSITOS ELECTRONICOS INTERNACIONAL CONSIGNADOS": "196095001839",
@@ -152,8 +154,9 @@ def validar_evidencia_l6(
 ) -> dict:
     """Valida la trazabilidad documental de L6 sin aprobarla ni homologar unidades.
 
-    Se exigen exactamente dos registros del mismo archivo y fecha:
-    CAI0228A línea 9 como control, y CAI0224A línea 18 como respaldo.
+    Se exigen dos registros semanticos unicos del mismo archivo y fecha.
+    Las lineas 9 y 18 son referencias de la muestra historica, no claves
+    de seleccion. Se conserva la linea real para la trazabilidad.
     """
     if archivo_id is None:
         return _resumen_estado("SIN_CARTA_PARA_EVIDENCIA_L6", valor=None, certificado=False)
@@ -187,9 +190,25 @@ def validar_evidencia_l6(
             f for f in filas
             if f.get("id_archivo") == archivo_id
             and f.get("seccion") == spec["seccion"]
-            and f.get("linea_origen") == spec["linea"]
+            and f.get("motivo_codigo") == spec["motivo_codigo"]
+            and f.get("es_control") is spec["es_control"]
+            and f.get("lado") == spec["lado"]
+            and f.get("concepto") == spec["concepto"]
         ]
         if not candidatos:
+            # La posicion historica solo ayuda a explicar una ausencia;
+            # nunca se usa como fuente monetaria ni como alternativa de busqueda.
+            referencia = [f for f in filas
+                if f.get("id_archivo") == archivo_id
+                and f.get("seccion") == spec["seccion"]
+                and f.get("linea_origen") == spec["linea"]]
+            if referencia:
+                return _resumen_estado(
+                    "FUENTE_L6_INCONSISTENTE", valor=None,
+                    fuente_inconsistente=spec["clave"],
+                    motivo="SIN_COINCIDENCIA_SEMANTICA_EN_SECCION",
+                    certificado=False,
+                )
             return _resumen_estado(
                 "FUENTE_L6_FALTANTE", valor=None,
                 fuente_faltante=spec["clave"], certificado=False,
@@ -208,6 +227,8 @@ def validar_evidencia_l6(
             or fila.get("es_control") is not spec["es_control"]
             or fila.get("lado") != spec["lado"]
             or fila.get("concepto") != spec["concepto"]
+            or type(fila.get("linea_origen")) is not int
+            or fila["linea_origen"] <= 0
             or not _texto(fila.get("checksum_sha256"))
             or not _texto(fila.get("nombre_archivo"))
         ):
@@ -216,13 +237,20 @@ def validar_evidencia_l6(
                 fuente_inconsistente=spec["clave"], certificado=False,
             )
 
-        importe = decimal_exacto(fila.get(spec["campo"]), spec["campo"], admite_nulo=False)
+        try:
+            importe = decimal_exacto(fila.get(spec["campo"]), spec["campo"], admite_nulo=False)
+        except ValueError:
+            return _resumen_estado(
+                "FUENTE_L6_INCONSISTENTE", valor=None,
+                fuente_inconsistente=spec["clave"],
+                motivo="IMPORTE_AUSENTE_O_INVALIDO", certificado=False,
+            )
         encontrados[spec["clave"]] = {
             "id_archivo": archivo_id,
             "nombre_archivo": fila["nombre_archivo"],
             "checksum_sha256": fila["checksum_sha256"],
             "fecha_contable": str(fila["fecha_contable"]),
-            "linea_origen": spec["linea"],
+            "linea_origen": fila["linea_origen"],
             "seccion": spec["seccion"],
             "motivo_codigo": spec["motivo_codigo"],
             "concepto": spec["concepto"],
@@ -235,6 +263,12 @@ def validar_evidencia_l6(
     if control["checksum_sha256"] != respaldo["checksum_sha256"]:
         return _resumen_estado(
             "CHECKSUM_L6_NO_COINCIDE", valor=None, certificado=False,
+        )
+
+    if control["nombre_archivo"] != respaldo["nombre_archivo"]:
+        return _resumen_estado(
+            "FUENTE_L6_INCONSISTENTE", valor=None,
+            motivo="NOMBRE_ARCHIVO_L6_NO_COINCIDE", certificado=False,
         )
 
     valor_control = decimal_exacto(control["valor"], "valor_control_l6", admite_nulo=False)
@@ -288,6 +322,33 @@ def control_l8(l3: Mapping[str, Any], l5: Mapping[str, Any], aprobacion: Mapping
         l5=str(v5), l6=str(l6), l8=str(v5-v3-l6), moneda=aprobacion["moneda"],
         version_regla=aprobacion["version"], evidencia=aprobacion["evidencia"],
         certificado=False)
+
+
+def control_l8_jornada(l3, l5, evidencia_l6, aprobacion, fecha):
+    """Bind the approved scale to current validated Carta evidence, not a constant."""
+    if not aprobacion or aprobacion.get('estado') != 'APROBADA':
+        return control_l8(l3, l5)
+    if evidencia_l6.get('estado') != 'EVIDENCIA_L6_COINCIDENTE_PENDIENTE_APROBACION':
+        return _resumen_estado('PENDIENTE_EVIDENCIA_L6_JORNADA', l8=None, certificado=False)
+    fuente = evidencia_l6.get('fuente_control') or {}
+    respaldo = evidencia_l6.get('fuente_respaldo') or {}
+    if (not l5.get('id_archivo') or fuente.get('id_archivo') != l5['id_archivo']
+            or respaldo.get('id_archivo') != l5['id_archivo']
+            or str(fuente.get('fecha_contable')) != str(fecha)
+            or str(respaldo.get('fecha_contable')) != str(fecha)
+            or not fuente.get('checksum_sha256')
+            or fuente.get('checksum_sha256') != respaldo.get('checksum_sha256')):
+        return _resumen_estado('L6_NO_CORRESPONDE_A_JORNADA', l8=None, certificado=False)
+    escala = decimal_exacto(aprobacion.get('escala_l6'), 'escala_l6')
+    if escala is None or escala <= 0:
+        return _resumen_estado('PENDIENTE_ESCALA_L6_APROBADA', l8=None, certificado=False)
+    valor = decimal_exacto(evidencia_l6.get('valor'), 'L6', admite_nulo=False)
+    if any(decimal_exacto(x.get('valor'), 'L6 evidencia') != valor for x in (fuente, respaldo)):
+        return _resumen_estado('L6_EVIDENCIA_INCONSISTENTE', l8=None, certificado=False)
+    resultado = control_l8(l3, l5, dict(aprobacion, l6=str(valor / escala)))
+    if resultado.get('l8') is not None:
+        resultado['fuente_l6_jornada'] = fuente
+    return resultado
 
 
 def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int]) -> list[dict]:
@@ -351,18 +412,19 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
             else None
         )
 
-        tasa_calculada = None
-        if total_crudo is not None and intercambio_crudo is not None:
-            tasa_calculada = (
-                total_crudo - intercambio_crudo
-            ) * (
-                Decimal("-1")
-                if tipo == "26"
-                else Decimal("1")
-            )
+        # CONCILIA_DEPO_AS4_V7: T4 - AN4 (VALOR_INTERCAMBIO_2), no primer intercambio.
+        from app.services.fase2.visa_cuentas_origen_v7 import tasa_as4
+        nulos_intercambio_2 = _entero(f.get("nulos_valor_intercambio_2", 0), "nulos_valor_intercambio_2")
+        tasa_calculada = (tasa_as4(total_crudo, intercambio_2, tipo)
+                          if tipo != "05" and invalidos == 0 and nulos_intercambio_2 == 0 else None)
+        estado_tasa = ("VALIDADA_CON_PERSISTENCIA" if tasa_calculada is not None and nulos_tasa == 0 and tasa == tasa_calculada
+                       else "TASA_DISCREPANTE" if tasa_calculada is not None and tasa is not None and nulos_tasa == 0
+                       else "TASA_INCOMPLETA")
 
         concepto_tii = None
-        if amex == "AMEX INTERNACIONAL":
+        if tipo == "05":
+            concepto_tii = None
+        elif amex == "AMEX INTERNACIONAL":
             concepto_tii = (
                 "017-TASA INTERBAN TD-TC D.E. VISA TII INTER"
             )
@@ -409,6 +471,8 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
                 if tasa_calculada is not None
                 else None
             ),
+            "estado_tasa_as4": estado_tasa,
+            "nulos_valor_intercambio_2": nulos_intercambio_2,
             "concepto_tii": concepto_tii,
             "concepto_tii_amex": concepto_tii_amex,
             "concepto_comision_atm": concepto_comision_atm,
@@ -430,9 +494,7 @@ def agrupar_host(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
         if fuente not in FUENTES_HOST:
             continue
         cuenta = _texto(f.get("cuenta"))
-        centro = _texto(f.get("centro"))
-        if centro in ("17", "0017"):
-            centro = "0017"
+        centro = normalizar_centro_host(f.get("centro"))
         clave = (cuenta, centro, fuente)
         g = grupos[clave]
         cantidad = _entero(f.get("cantidad", 0), "cantidad")
@@ -462,49 +524,91 @@ def agrupar_host(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
     return salida
 
 
-def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]]) -> list[dict]:
-    """Construye el equivalente operativo de TOTALES desde lo persistido.
+def construir_totales_diagnosticos_canje(filas: Sequence[Mapping[str, Any]], *, por_comision=False) -> list[dict]:
+    """Agregados crudos por una sola familia, sin sumar familias entre si.
 
-    A = concepto persistido, B = cantidad, C = VL INTERC, D = VL TOTAL.
-    No lee Excel ni aplica escalas, signos u homologaciones contables.
+    B = cantidad de registros persistidos (COUNT(*), no COUNT(TIPO)
+    certificado). C/D = importes crudos. La familia comisiones conserva
+    su propia medida; no se sustituye TII por comision ni por VL_INTERC.
     """
     grupos: dict[str, dict[str, Any]] = {}
+    campo_clave = 'cuentas_comisiones' if por_comision else 'cuenta'
+    medidas = (('total_comision', 'nulos_comision'), ('total_tii', 'nulos_tii')) if por_comision else (
+        ('total_valor', 'nulos_total'), ('total_intercambio', 'nulos_interc'))
     for fila in filas:
-        concepto = _texto(fila.get("cuenta")) or _texto(fila.get("cuentas_comisiones"))
+        concepto = _texto(fila.get(campo_clave))
         if not concepto:
             continue
         g = grupos.setdefault(concepto, {
-            "cantidad": 0,
-            "total_valor": Decimal(0),
-            "total_intercambio": Decimal(0),
-            "nulos_total": 0,
-            "nulos_interc": 0,
-            "archivos": set(),
-            "insumos": set(),
+            'cantidad': 0, 'archivos': set(), 'insumos': set(), 'inconsistencias_comision': 0,
+            'inconsistencias_tii': 0,
+            **{campo: Decimal(0) for campo, _ in medidas},
+            **{nulos: 0 for _, nulos in medidas},
         })
-        g["cantidad"] += _entero(fila.get("cantidad", 0), "cantidad")
-        g["archivos"].add(fila.get("id_archivo"))
-        g["insumos"].add(_texto(fila.get("tipo_archivo")))
-        g["nulos_total"] += _entero(fila.get("nulos_total", 0), "nulos_total")
-        g["nulos_interc"] += _entero(fila.get("nulos_interc", 0), "nulos_interc")
-        if fila.get("total_valor") is not None:
-            g["total_valor"] += decimal_exacto(fila["total_valor"], "total_valor", admite_nulo=False)
-        if fila.get("total_intercambio") is not None:
-            g["total_intercambio"] += decimal_exacto(fila["total_intercambio"], "total_intercambio", admite_nulo=False)
-
+        cantidad = _entero(fila.get('cantidad', 0), 'cantidad')
+        g['cantidad'] += cantidad
+        if por_comision:
+            tx = _texto(fila.get('tx'))
+            if (_texto(fila.get('cod_error')) != '00' or not tx or tx.casefold() == 'totales'
+                    or (tx.isdigit() and int(tx) % 2)):
+                g['inconsistencias_comision'] += cantidad
+            if concepto == CONCEPTO_TII_CANJE:
+                # No basta un SUM coincidente: el adaptador valida cada
+                # registro TX26 contra sus operandos originales. Los clientes
+                # legacy sin esos controles no acreditan la medida.
+                n = fila.get('inconsistencias_tii')
+                if n is None or 'nulos_tii' not in fila:
+                    n = cantidad
+                n = _entero(n, 'inconsistencias_tii')
+                if n > cantidad:
+                    raise ValueError('Contador de inconsistencias TII supera cantidad')
+                total = decimal_exacto(fila.get('total_valor'), 'total_valor')
+                intercambio = decimal_exacto(fila.get('total_intercambio'), 'total_intercambio')
+                tii = decimal_exacto(fila.get('total_tii'), 'total_tii')
+                if (tx != '26' or _texto(fila.get('cod_error')) != '00'
+                        or total is None or intercambio is None or tii is None
+                        or total - intercambio != tii
+                        or fila.get('nulos_total', 0) or fila.get('nulos_interc', 0)):
+                    n = cantidad
+                g['inconsistencias_tii'] += n
+        g['archivos'].add(fila.get('id_archivo'))
+        g['insumos'].add(_texto(fila.get('tipo_archivo')))
+        for campo, nulos in medidas:
+            if campo == 'total_tii' and concepto != CONCEPTO_TII_CANJE:
+                continue
+            v = decimal_exacto(fila.get(campo), campo)
+            # Ausencia de un SUM no se convierte en cero aunque el contador
+            # legacy de nulos venga omitido o erroneamente sea cero.
+            n = _entero(fila.get(nulos, 0), nulos)
+            if n > cantidad:
+                raise ValueError('Contador de nulos supera cantidad: ' + nulos)
+            g[nulos] += max(n, cantidad) if v is None else n
+            if v is not None:
+                g[campo] += v
     salida = []
-    for concepto in sorted(grupos):
-        g = grupos[concepto]
-        salida.append({
-            "A": concepto,
-            "B": g["cantidad"],
-            "C": str(g["total_intercambio"]) if g["nulos_interc"] == 0 else None,
-            "D": str(g["total_valor"]) if g["nulos_total"] == 0 else None,
-            "nulos_total": g["nulos_total"],
-            "nulos_interc": g["nulos_interc"],
-            "archivos": sorted(x for x in g["archivos"] if x is not None),
-            "insumos": sorted(x for x in g["insumos"] if x),
-        })
+    for concepto, g in sorted(grupos.items()):
+        r = dict(A=concepto, B=g['cantidad'],
+                 archivos=sorted(x for x in g['archivos'] if x is not None),
+                 insumos=sorted(x for x in g['insumos'] if x))
+        def importe(campo, nulos):
+            return str(g[campo]) if g['cantidad'] > 0 and g[nulos] == 0 else None
+        if por_comision:
+            r.update(total_comision=(importe('total_comision', 'nulos_comision')
+                                         if not g['inconsistencias_comision'] else None),
+                     total_comision_crudo=importe('total_comision', 'nulos_comision'),
+                     nulos_comision=g['nulos_comision'],
+                     inconsistencias_comision=g['inconsistencias_comision'])
+            if concepto == CONCEPTO_TII_CANJE:
+                r.update(total_tii=(importe('total_tii', 'nulos_tii')
+                                    if not g['inconsistencias_tii'] else None),
+                         total_tii_crudo=importe('total_tii', 'nulos_tii'),
+                         nulos_tii=g['nulos_tii'],
+                         inconsistencias_tii=g['inconsistencias_tii'])
+        else:
+            r.update(C=importe('total_intercambio', 'nulos_interc'),
+                     D=importe('total_valor', 'nulos_total'),
+                     nulos_total=g['nulos_total'], nulos_interc=g['nulos_interc'])
+        salida.append(r)
     return salida
 
 
@@ -598,7 +702,9 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     if evidencia_l6_resultado["estado"] != "EVIDENCIA_L6_COINCIDENTE_PENDIENTE_APROBACION":
         pendientes.append({"codigo": "CANJE_L6_EVIDENCIA_NO_VALIDADA",
                            "detalle": evidencia_l6_resultado["estado"]})
-    l8 = control_l8(l3, l5, aprobacion_l8)
+    l8 = control_l8_jornada(l3, l5, evidencia_l6_resultado, aprobacion_l8, fecha)
+    if any(p['codigo'] == 'CARTA_FILA_FECHA_INCONSISTENTE' for p in pendientes):
+        l8 = _resumen_estado('CARTA_ORIGEN_INCONSISTENTE', l8=None, certificado=False)
     control_depo = agrupar_depo(depo_ok, ids_depo)
     movimientos_host = agrupar_host(host_ok, ids_host)
     # La muestra Host disponible en V67 incluye HA32 sin concepto explicito:
@@ -615,7 +721,7 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     if l8.get("l8") is None:
         pendientes.append({"codigo": "CANJE_L8_SIN_VALOR_VALIDADO", "detalle": l8["estado"]})
     pendientes.append({"codigo": "DEPO_F1_FILTROS_CNBS_AMEX_PENDIENTES",
-                        "detalle": "Parser F1 actual no aplica todas las condiciones 3 y 4 de DEPO-F1-001"})
+                        "detalle": "Parser F1 incluye los seis indicadores CNB de la condicion 3; falta acreditar su cobertura operativa y la clasificacion AMEX internacional de la condicion 4"})
     pendientes.append({"codigo": "CARTA_SECCIONES_PILOTO_PENDIENTES",
                         "detalle": "Verificar extraccion KAI160/BY483/BY485 observada en reunion 2026-11-03"})
     pendientes.append({"codigo": "HOMOLOGACION_HOST_POR_CUENTA_PENDIENTE",
@@ -629,7 +735,13 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     for r in cruces_diagnosticos:
         if r["estado"] not in ("COINCIDE_DIAGNOSTICO_NO_CERTIFICADO", "DIFERENCIA_DIAGNOSTICA_NO_CERTIFICADA"):
             pendientes.append({"codigo":"CRUCE_REGLADO_PENDIENTE", "detalle":f"{r['id_regla']}: {r['estado']}"})
+    from app.services.catalogo_cuentas_host import cargar_cuentas_host
+    from app.services.fase2.visa_cuentas_origen_v7 import construir_origen_visa
+    visa_cuentas = construir_origen_visa(canje=canje_ok, depo=control_depo,
+        ids_validos=validos_por_tipo, cuentas_activas=cargar_cuentas_host(),
+        inconsistencias={int(p["detalle"]) for p in pendientes if p["codigo"] in ("CANJE_FILA_INCONSISTENTE", "DEPO_FILA_FECHA_INCONSISTENTE")})
     return {"id_jornada": id_jornada, "fecha_contable": fecha,
+        "visa_cuentas_origen_v7": visa_cuentas,
         "alcance": list(TIPOS), "estado": "CIERRE_FUNCIONAL_PENDIENTE_VALIDACIONES",
         "certificado": False, "ejecucion": "SOLO_LECTURA_SIN_EXCEL",
         "insumos": estado_insumos, "carta_posicion_neta": posicion,
@@ -640,6 +752,7 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
         # TOTALES diagnosticos derivados de la persistencia de CAET/CANT.
         # No implica homologacion contable ni certificacion.
         "totales_diagnosticos": construir_totales_diagnosticos_canje(canje_ok),
+        "totales_diagnosticos_comisiones": construir_totales_diagnosticos_canje(canje_ok, por_comision=True),
         "host_por_cuenta_y_fuente": movimientos_host,
         "cruces_host_credibanco_diagnosticos": cruces_diagnosticos,
         "cruces_host_credibanco_certificados": [],

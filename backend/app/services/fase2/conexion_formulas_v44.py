@@ -4,6 +4,49 @@ Solo lectura; no certifica diferencias ni presupone homologacion.
 from collections import defaultdict
 from decimal import Decimal
 from app.services.fase2.formulas_v43 import evaluar
+from app.services.fase2.g65_credibanco_inc021 import (
+    resolver_g65,
+    proteger_referencias_f57,
+)
+
+
+
+def evaluar_protegido(filas, referencias=None, diagnostico_g65=None):
+    """INC021-01B.7-FIX01: proteger dependencias F57 e I57.
+
+    No consulta Batch ni incorpora importes contables.
+    Sin homologacion, G65 y los compuestos dependientes
+    no pueden suministrarse como referencias externas.
+    """
+    if diagnostico_g65 is None:
+        diagnostico_g65 = resolver_g65([])
+
+    seguras = proteger_referencias_f57(
+        referencias,
+        diagnostico_g65
+    )
+
+    # Evitar que una referencia externa F57_COMPLETA
+    # permita calcular I57 eludiendo G65.
+    seguras = {
+        k: v for k, v in seguras.items()
+        if str(k).strip().upper().replace("$", "")
+        not in ("F57_COMPLETA", "I57")
+    }
+
+    calculo = evaluar(filas, seguras)
+
+    calculo["proteccion_g65"] = {
+        "celda": "G65",
+        "estado": "BLOQUEADO_SIN_HOMOLOGACION",
+        "estado_evidencia": diagnostico_g65["estado"],
+        "valor_contable": None,
+        "homologado": False,
+        "certificado": False
+    }
+
+    return calculo
+
 
 def construir_entradas(detalles):
     """A/B/C/D: TOTALES, B cantidad, C intercambio, D total.
@@ -53,7 +96,7 @@ def ejecutar(cur,id_jornada):
     columnas=[x.name if hasattr(x,'name') else x[0] for x in cur.description]
     datos=[dict(zip(columnas,f)) for f in cur.fetchall()]
     filas=construir_entradas(datos)
-    calculo=evaluar(filas)
+    calculo=evaluar_protegido(filas)
     for r in calculo['resultados']:
         if r.get('columna_importe')=='B' and r.get('valor_base') is not None:
             r['unidad']='CANTIDAD_NO_MONETARIA'

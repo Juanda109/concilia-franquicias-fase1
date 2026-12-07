@@ -1,4 +1,4 @@
-﻿"""Integracion documental Visa por archivo asociado a jornada.
+"""Integracion documental Visa por archivo asociado a jornada.
 
 No consulta archivos arbitrarios, no escribe en PostgreSQL,
 no convierte USD sin TRM confirmada y no homologa cuentas.
@@ -8,11 +8,13 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from app.services.fase2.parser_vss_integral_inc018 import (
     extraer_resumen,
+    validar_identidad_documental,
     ErrorVSSIntegral,
 )
 from app.services.fase2.monetario_vss120_inc018 import (
     extraer_vss120,
     validar_muestra_vss120,
+    contrastar_interchange,
 )
 
 
@@ -51,6 +53,7 @@ def integrar_vss(
     if not isinstance(contenido, str) or not contenido.strip():
         raise ValueError("Contenido VSS vacio")
 
+    fecha_reporte = validar_identidad_documental(contenido)
     documental = extraer_resumen(contenido)
     evidencias = extraer_vss120(contenido)
 
@@ -67,6 +70,7 @@ def integrar_vss(
         )
 
     monetario = validar_muestra_vss120(evidencias)
+    contrastar_interchange(contenido, monetario)
 
     neto = Decimal(documental["liquidacion_unica_usd"])
     interchange = Decimal(
@@ -82,6 +86,9 @@ def integrar_vss(
         "clearing_ventas_cop": monetario[
             "clearing_ventas_cop"
         ],
+        "clearing_neto_cop": monetario["clearing_neto_cop"],
+        "interchange_credito_usd": monetario["interchange_credito_usd"],
+        "interchange_debito_usd": monetario["interchange_debito_usd"],
         "liquidacion_neta_cop": None,
         "trm_aplicada": None,
         "trm_version": None,
@@ -95,9 +102,7 @@ def integrar_vss(
             or trm_confirmada.get("id_jornada") != id_jornada
             or str(trm_confirmada.get("fecha_referencia"))
                 != str(fecha_contable)
-            or not isinstance(
-                trm_confirmada.get("version"), int
-            )
+            or type(trm_confirmada.get("version")) is not int
             or trm_confirmada["version"] <= 0
         ):
             raise ValueError("TRM no confirmada para la jornada")
@@ -115,7 +120,9 @@ def integrar_vss(
         "id_jornada": id_jornada,
         "id_archivo": id_archivo,
         "fecha_contable": str(fecha_contable),
+        "fecha_reporte": fecha_reporte,
         "reportes": documental["reportes"],
+        "controles_vss120": monetario["paginas"],
         "resumen_monetario": resumen,
         "detalle_vss120": evidencias,
         "paridad_110_115": True,

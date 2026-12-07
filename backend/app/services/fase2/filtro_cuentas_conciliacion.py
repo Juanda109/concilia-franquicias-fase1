@@ -4,6 +4,7 @@ Solo aplica a la seleccion para conciliacion.
 No altera ingesta, persistencia ni registros originales.
 """
 
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 from app.services.catalogo_cuentas_host import (
     cargar_cuentas_host,
     cuenta_autorizada,
@@ -18,7 +19,7 @@ def seleccionar_movimientos_host(movimientos):
 
     for movimiento in movimientos:
         cuenta = str(movimiento.get("cuenta") or "").strip()
-        centro = str(movimiento.get("centro") or "").strip()
+        centro = normalizar_centro_host(movimiento.get("centro") or "")
 
         if cuenta not in autorizadas:
             continue
@@ -40,5 +41,5 @@ def validar_cuenta_correspondencia(cuenta, centro):
     """Valida cuenta y centro antes de evaluar correspondencias."""
     return (
         cuenta_autorizada(str(cuenta).strip())
-        and str(centro).strip() in ("0017", "17")
+        and normalizar_centro_host(centro) in ("0017", "17")
     )

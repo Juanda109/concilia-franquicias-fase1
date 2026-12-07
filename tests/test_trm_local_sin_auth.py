@@ -55,7 +55,10 @@ def test_local_valida_sin_escribir(monkeypatch):
         assert datos["fuente"] == "MANUAL_USUARIO"
         assert str(datos["trm_aplicada"]) == "3326.9600"
         assert datos["trm_oficial"] is None
-        assert datos["justificacion"] is None
+        assert datos["justificacion"] == (
+            "Registro inicial manual en QA: tasa ingresada en la interfaz; "
+            "sin consulta ni certificacion de fuente oficial."
+        )
         assert datos["usuario_autenticado"] == (
             "PRUEBA_LOCAL_SIN_AUTENTICACION"
         )

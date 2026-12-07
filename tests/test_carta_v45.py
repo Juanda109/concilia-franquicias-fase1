@@ -1,3 +1,4 @@
+from carta_muestras_reg_fix01 import ruta_historica
 from decimal import Decimal
 import pytest
 from app.services.fase2.carta_persistencia_v4 import preparar
@@ -20,7 +21,7 @@ def test_sin_host():
 def test_muestra():
     import os
     from app.parsers.carta_monetaria import extraer
-    r=extraer(os.environ['CARTA_SAMPLE']); a,h=preparar(r)
+    r=extraer(ruta_historica()); a,h=preparar(r)
     assert len(a['registros'])==2598
     assert len(h)==64
     assert all(x['valor'] is None for x in evaluar(r['registros']))

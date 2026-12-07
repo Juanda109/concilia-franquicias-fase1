@@ -25,8 +25,24 @@ def test_integracion_libro(monkeypatch):
     # La muestra PMD ya contrastada se toma de la hoja PMD del libro para esta prueba sin xlrd.
     from openpyxl import load_workbook
     from validar_inc63_octubre import embedded_pmd
-    ruta=Path('/mnt/data/Estructura Cuadre Redeban 20261002.xlsx')
-    if not ruta.exists(): pytest.skip('Plantilla no disponible')
+    from os import getenv
+    from hashlib import sha256
+
+    nombre = getenv("CONCILIA_INC63_OCTUBRE_PLANTILLA")
+    if not nombre:
+        pytest.skip("Plantilla INC63 octubre no configurada")
+
+    ruta = Path(nombre)
+    if not ruta.is_file():
+        pytest.fail("Plantilla INC63 octubre inexistente")
+
+    checksum = getenv("CONCILIA_INC63_OCTUBRE_SHA256")
+    if not checksum:
+        pytest.fail("SHA256 INC63 octubre no configurado")
+
+    assert sha256(ruta.read_bytes()).hexdigest().lower() == checksum.lower(), (
+        "Plantilla INC63 octubre distinta de la configurada"
+    )
     wb=load_workbook(ruta,read_only=True,data_only=False)
     try: filas, controles=embedded_pmd(wb['PMD'])
     finally: wb.close()

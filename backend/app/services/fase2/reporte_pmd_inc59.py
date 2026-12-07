@@ -11,9 +11,6 @@ from app.services.fase2.motor_pmd_inc58 import (
 )
 
 
-from app.services.fase2.conceptos_redeban import conceptos_pmd
-
-
 def enriquecer(reporte, filas):
     if reporte.get("certificado") is not False:
         raise ValueError("Reporte certificado no permitido")
@@ -75,7 +72,6 @@ def enriquecer(reporte, filas):
         ),
     }
 
-    respuesta["conceptos_detalle"], respuesta["conceptos_sin_asignacion"] = conceptos_pmd(filas)
     respuesta["certificado"] = False
 
     return respuesta
@@ -86,33 +82,21 @@ def consultar(id_jornada):
     filas = leer_jornada(id_jornada)
     respuesta = enriquecer(reporte, filas)
 
-    # INC64 solo se activa con un registro jornada/catalogo explicito.
-    from app.services.fase2.vinculo_catalogo_inc64 import (
-        resolver_vinculo, consultar_fecha_jornada,
-    )
+    # Sin configuracion INC64 se conserva exactamente el reporte INC59.
     import os
-
-    # La plantilla es una fuente de REGLAS, no de importes.
-    # Prioridad: vinculo explicito existente; alternativa: plantilla global
-    # con SHA256 autorizado. Los importes siempre provienen del PMD de la jornada.
-    from app.services.fase2.plantilla_reglas_redeban import resolver_plantilla_reglas
-
     if not (os.getenv("INC64_REGISTRO_CATALOGOS") or os.getenv("INC64_PLANTILLA_REGLAS")):
         return respuesta
 
+    from app.services.fase2.vinculo_catalogo_inc64 import consultar_fecha_jornada
+    from app.services.fase2.catalogo_redeban_versionado import resolver_catalogo
     fecha = consultar_fecha_jornada(id_jornada)
-    archivo = (resolver_vinculo(id_jornada, fecha)
-               if os.getenv("INC64_REGISTRO_CATALOGOS") else None)
-    if archivo is None:
-        archivo = resolver_plantilla_reglas(id_jornada, fecha)
-    if archivo is None:
+    catalogo = resolver_catalogo(id_jornada, fecha)
+    if catalogo is None:
         return respuesta
 
-    from app.services.fase2.catalogo_estructura_inc60 import leer_catalogo
     from app.services.fase2.proyeccion_estructura_inc60 import proyectar_estructura
     from app.services.fase2.integracion_redeban_inc64 import adjuntar_diagnostico
 
-    catalogo = leer_catalogo(archivo)
     proyeccion = proyectar_estructura(catalogo, filas, id_jornada)
     from app.services.fase2.integracion_excepcionales_inc65 import aplicar_excepcionales
     proyeccion = aplicar_excepcionales(proyeccion, filas)
@@ -145,7 +129,6 @@ def consultar(id_jornada):
     reporte_final["diagnostico_alcance_inc66"] = (
         clasificada["diagnostico_alcance_inc66"]
     )
-    reporte_final["conceptos_detalle"], reporte_final["conceptos_sin_asignacion"] = conceptos_pmd(filas, catalogo["registros"])
     reporte_final["certificado"] = False
 
     return reporte_final

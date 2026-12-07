@@ -34,5 +34,8 @@ def consultar(id_jornada):
                     conceptos=r['contenido']['registros']; estado='EVIDENCIA_QA_NO_HOMOLOGADA'
                     for x in conceptos: x['importe']=Decimal(x['importe'])
         resultado=construir(conceptos,host,estado)
+        # Evidencia literal adicional; no mezclar con filas diagnosticas V6.
+        from app.services.fase2.carta_inc021 import leer
+        resultado['inc021'] = leer(cur, id_jornada, ids.get('CARTA_COMPENSACION'))
         resultado.update(id_jornada=id_jornada,fecha_contable=str(j['fecha_contable']))
         return resultado

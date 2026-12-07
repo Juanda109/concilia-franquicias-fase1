@@ -2,6 +2,7 @@ from pathlib import Path
 from app.parsers.base import Parser
 from app.ingestion.result import IngestionResult,RecordError
 from app.services.catalogo_bin import cargar_bines_activos
+from app.parsers.canje_tii_f1 import ErrorTII, calcular_tii
 
 FIELDS=[('TX', 1, 2), ('BIN_DEST', 9, 6), ('FECHA_CANJE', 15, 6), ('TARJETA', 56, 19), ('VL_TOTAL', 123, 9), ('VL_INTERC_RAW', 141, 9), ('PLAZ', 150, 2), ('MOT_COB', 152, 2), ('COD_ERROR', 198, 2), ('MO_TO', 264, 1), ('IND_CASH', 265, 1), ('XX', 266, 2)]
 def cut(line,start,length): return line[start-1:start-1+length]
@@ -53,11 +54,7 @@ def _comision_op_exitosas(tx,bin_dest):
 
 def _tii_recibida(tipo,tx,vl_total,vl_interc):
  """=IF(AND(TIPO="CREDITO",TX="26"),VL_TOTAL-VL_INTERC,"")"""
- if tipo=="CREDITO" and tx=="26":
-  total=int(vl_total) if vl_total!="" else 0
-  interc=vl_interc or 0
-  return total-interc
- return None
+ return calcular_tii(tipo,tx,vl_total,vl_interc)
 
 def _cuenta(cod_error,tipo,canal,tx,bin_dest,mot_cob):
  """Clasificador ordenado (26 ramas) de la columna "cuenta" de la hoja
@@ -129,9 +126,16 @@ class CANTParser(Parser):
    row["TX"]=_tx_normalizado(row["TX"])
    row["ESPACIOS"]=_canal(row["TX"],row["XX"])
    row["TIPO"]=_tipo(row["TARJETA"])
-   row["VL_INTERC"]=_vl_interc(row["TX"],row["TIPO"],row.pop("VL_INTERC_RAW"))
+   vl_interc_raw=row.pop("VL_INTERC_RAW")
+   row["VL_INTERC"]=_vl_interc(row["TX"],row["TIPO"],vl_interc_raw)
    row["COMISION_OP_EXITOSAS"]=_comision_op_exitosas(row["TX"],row["BIN_DEST"])
-   row["TII_RECIBIDA_EMISOR_VISA_OP_REVER_VENTAS"]=_tii_recibida(row["TIPO"],row["TX"],row["VL_TOTAL"],row["VL_INTERC"])
+   try:
+    # En CREDITO/TX26 no hay inversion de signo de VL_INTERC.
+    # Validar el operando original antes de que int() o None oculten el error.
+    row["TII_RECIBIDA_EMISOR_VISA_OP_REVER_VENTAS"]=_tii_recibida(row["TIPO"],row["TX"],row["VL_TOTAL"],vl_interc_raw)
+   except ErrorTII as exc:
+    r.errors.append(RecordError(n,None,exc.codigo,str(exc)))
+    continue
    row["CUENTA"]=_cuenta(row["COD_ERROR"],row["TIPO"],row["ESPACIOS"],row["TX"],row["BIN_DEST"],row["MOT_COB"])
    row["CUENTAS_COMISIONES"]=_cuenta_comision(row["TIPO"],row["ESPACIOS"],row["TX"],row["COMISION_OP_EXITOSAS"],row["TII_RECIBIDA_EMISOR_VISA_OP_REVER_VENTAS"])
    row["CUENTA_880"]=_cuenta_880(row["BIN_DEST"],row["TIPO"],row["ESPACIOS"],row["TX"])

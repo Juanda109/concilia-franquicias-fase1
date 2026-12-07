@@ -138,3 +138,82 @@ def diagnostico_paridad(ruta, valores):
         'celdas':resultado, 'diferencia_contable':None,
         'certificado':False,'conciliado_host':False,'homologado_contablemente':False,
     }
+
+# INC021: paridad estricta sin cache de formulas
+# Se conserva evaluar() para consumidores anteriores; este contrato no recibe cache.
+def cargar_celdas_estrictas(ruta):
+    """Lee formulas y literales de la hoja original, nunca sus resultados cacheados."""
+    libro = load_workbook(Path(ruta), read_only=True, data_only=False, keep_links=True)
+    try:
+        hoja = libro['PLANTILLA (2)']
+        hoja.reset_dimensions()
+        celdas = {}
+        for fila in hoja.iter_rows():
+            for c in fila:
+                if c.value is None or c.column > 36:
+                    continue
+                # Una cadena literal que empieza por '=' no es una formula Excel.
+                if c.data_type == 'e':
+                    celdas[c.coordinate] = ('ERROR_EXCEL_LITERAL', c.value)
+                elif c.data_type != 'f' and isinstance(c.value, str):
+                    celdas[c.coordinate] = ('LITERAL_TEXTO', c.value)
+                elif c.data_type == 'f' and not isinstance(c.value, str):
+                    celdas[c.coordinate] = ('FORMULA_ESPECIAL_NO_ADMITIDA', type(c.value).__name__)
+                else:
+                    celdas[c.coordinate] = c.value
+        return celdas
+    finally:
+        libro.close()
+
+
+class _CeldasEstrictasInc021(dict):
+    """Evita interpretar como cero una referencia fuera del alcance leido A:AJ."""
+    @staticmethod
+    def _validar(ref):
+        import re
+        from openpyxl.utils.cell import column_index_from_string
+        m = re.fullmatch(r'([A-Z]{1,3})([1-9][0-9]*)', ref)
+        if (not m or column_index_from_string(m.group(1)) > 36
+                or int(m.group(2)) > 1048576):
+            raise DependenciaNoResuelta(f'Referencia fuera del alcance A:AJ: {ref}')
+
+    def __contains__(self, ref):
+        self._validar(ref)
+        return super().__contains__(ref)
+
+    def get(self, ref, default=None):
+        self._validar(ref)
+        return super().get(ref, default)
+
+
+def evaluar_estricto(celda, celdas):
+    """Calcula con formulas y literales; no admite cache ni sustituciones implicitas."""
+    import re
+    datos = _CeldasEstrictasInc021()
+    for ref, contenido in celdas.items():
+        datos._validar(ref)
+        if isinstance(contenido, str):
+            contenido = re.sub(r'^=\+\s*SUM\(', '=SUM(', contenido.strip(), flags=re.I)
+        datos[ref] = contenido
+    objetivo = celda.upper().replace('$', '')
+    formula = datos.get(objetivo)
+    if not isinstance(formula, str) or not formula.startswith('='):
+        raise DependenciaNoResuelta(f'Objetivo sin formula verificable: {objetivo}')
+    # El evaluador existente recibe un mapa de valores vacio, incluso al recurrir.
+    return evaluar(objetivo, {}, datos)
+
+
+def diagnostico_paridad_estricta(ruta):
+    """Resultado independiente de cache; no acredita dependencias externas."""
+    celdas = cargar_celdas_estrictas(ruta)
+    resultados = {}
+    for celda in CELDAS_OBJETIVO:
+        try:
+            resultados[celda] = {'estado': 'CALCULADO',
+                                 'valor': str(evaluar_estricto(celda, celdas))}
+        except DependenciaNoResuelta as exc:
+            resultados[celda] = {'estado': 'DEPENDENCIA_PENDIENTE',
+                                 'valor': None, 'detalle': str(exc)}
+    return {'celdas': resultados, 'certificado': False,
+            'homologado_contablemente': False,
+            'conciliado_host': False, 'diferencia_contable': None}

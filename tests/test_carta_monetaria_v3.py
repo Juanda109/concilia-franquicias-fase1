@@ -1,9 +1,10 @@
+from carta_muestras_reg_fix01 import ruta_historica
 import os
 from decimal import Decimal
 from app.parsers.carta_monetaria import extraer
 
 def test_v3_muestra():
-    r=extraer(os.environ['CARTA_SAMPLE'])
+    r=extraer(ruta_historica())
     def val(n,c):
         return [x['importe'] for x in r['registros'] if x['hoja_origen']=='BAI 483A' and x['linea_origen']==n and x['campo_monetario']==c]
     assert val(104,'interchange_debito')==[Decimal('6328.93')]

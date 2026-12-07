@@ -139,15 +139,15 @@ def test_agrupar_depo_calcula_tasa_intercambio_para_tipo_02():
         "cantidad": 4,
         "valor_total_crudo": "11849676",
         "valor_intercambio_crudo": "102426",
-        "valor_intercambio_2_crudo": None,
-        "tasa_intercambio_cruda": "11849676.0000",
+        "valor_intercambio_2_crudo": "200000",
+        "tasa_intercambio_cruda": "11649676.0000",
     }]
 
     salida = agrupar_depo(filas, {7004})
 
     assert len(salida) == 1
     assert salida[0]["concepto"] == "017-OP CNBS"
-    assert salida[0]["tasa_intercambio_calculada_cruda"] == "11747250"
+    assert salida[0]["tasa_intercambio_calculada_cruda"] == "11649676"
     assert salida[0]["concepto_tii"] == (
         "017-ASC -CANJE ENVI. ADQUIRENTE- "
         "BINES NAL T. I.-MP TII NAL"
@@ -171,14 +171,14 @@ def test_agrupar_depo_tipo_26_invierte_tasa_intercambio():
         "cantidad": 1,
         "valor_total_crudo": "100000",
         "valor_intercambio_crudo": "10000",
-        "valor_intercambio_2_crudo": None,
-        "tasa_intercambio_cruda": "90000",
+        "valor_intercambio_2_crudo": "25000",
+        "tasa_intercambio_cruda": "-75000",
     }]
 
     salida = agrupar_depo(filas, {7005})
 
     assert len(salida) == 1
-    assert salida[0]["tasa_intercambio_calculada_cruda"] == "-90000"
+    assert salida[0]["tasa_intercambio_calculada_cruda"] == "-75000"
     assert salida[0]["concepto_comision_atm"] is None
 
 

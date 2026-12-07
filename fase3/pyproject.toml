@@ -1,0 +1,13 @@
+[project]
+name = "reconciliation-ai-360"
+version = "0.1.0"
+description = "Fase 3 scaffold para reconciliacion multiagente segura"
+requires-python = ">=3.11"
+
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

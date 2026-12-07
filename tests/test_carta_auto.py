@@ -1,3 +1,4 @@
+from carta_muestras_reg_fix01 import ruta_operativa
 import os
 from pathlib import Path
 from datetime import date
@@ -8,7 +9,7 @@ from app.parsers import carta_monetaria as parser
 
 @pytest.fixture(scope='module')
 def muestra():
-    return parser.extraer(Path(os.environ['CARTA_SAMPLE']))
+    return parser.extraer(Path(ruta_operativa()))
 
 def test_snapshot_nuevo_y_reintento(monkeypatch,muestra):
     monkeypatch.setattr(parser,'extraer',lambda _: muestra)

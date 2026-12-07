@@ -3,7 +3,12 @@
 Consulta PostgreSQL sin modificar datos.
 """
 
-from app.repositories.database import connection
+import re
+
+
+def connection():
+    from app.repositories.database import connection as conectar
+    return conectar()
 
 CAMPOS = (
     "DEBITO_CANTIDAD",
@@ -42,7 +47,7 @@ def leer_jornada(id_jornada):
 
     with connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
 
             cur.execute("""
                 SELECT fecha_contable
@@ -58,36 +63,26 @@ def leer_jornada(id_jornada):
             fecha_jornada = jornada[0]
 
             cur.execute("""
-                SELECT DISTINCT
-                    a.id_archivo,
-                    a.fecha_contable
+                SELECT a.id_archivo, a.fecha_contable, i.estado, a.estado,
+                       i.id_archivo, a.tipo_archivo, a.total_registros, a.checksum_sha256,
+                       (SELECT COUNT(*) FROM public.con_insumo_archivo_version v
+                        WHERE v.id_insumo_esperado=i.id_insumo_esperado AND v.estado_version='VIGENTE'),
+                       (SELECT COUNT(*) FROM public.con_insumo_archivo_version v
+                        WHERE v.id_insumo_esperado=i.id_insumo_esperado AND v.estado_version='VIGENTE'
+                          AND v.id_archivo=a.id_archivo)
                 FROM public.con_insumo_esperado i
-                JOIN public.con_archivo_carga a
-                  ON a.id_archivo = i.id_archivo
-                WHERE i.id_jornada = %s
-                  AND i.tipo_insumo = 'PMD'
-                  AND a.tipo_archivo = 'PMD'
-                  AND a.estado = 'PROCESADO'
-                ORDER BY a.id_archivo
+                LEFT JOIN public.con_archivo_carga a ON a.id_archivo=i.id_archivo
+                WHERE i.id_jornada=%s AND i.tipo_insumo='PMD'
+                ORDER BY i.id_insumo_esperado
             """, (id_jornada,))
-
-            archivos = [
-                {
-                    "id_archivo": fila[0],
-                    "fecha_contable": fila[1],
-                }
-                for fila in cur.fetchall()
-            ]
-
-            if not archivos:
+            campos = ('id_archivo','fecha_contable','estado_insumo','estado_archivo',
+                      'id_referenciado','tipo_archivo','total_registros','checksum_sha256',
+                      'vigentes','vigente_del_archivo')
+            archivos = [dict(zip(campos, fila)) for fila in cur.fetchall()]
+            archivo = seleccionar_pmd(fecha_jornada, archivos)
+            if archivo is None:
                 return []
-
-            if len(archivos) != 1:
-                raise ValueError(
-                    "Multiples archivos PMD procesados"
-                )
-
-            archivo = archivos[0]
+            archivos = [archivo]
 
             cur.execute("""
                 SELECT
@@ -135,6 +130,25 @@ def leer_jornada(id_jornada):
                 for fila in filas_crudas
             ]
 
+def seleccionar_pmd(fecha_jornada, archivos):
+    """Distingue ausencia de insumo de una referencia inconsistente."""
+    if not archivos:
+        return None
+    if len(archivos) != 1:
+        raise ValueError('Multiples expectativas PMD')
+    a = archivos[0]
+    if a['id_referenciado'] is None and a['estado_insumo'] != 'PROCESADO' and a['vigentes'] == 0:
+        return None
+    if (type(a['id_archivo']) is not int or a['id_archivo'] <= 0
+            or a['id_referenciado'] != a['id_archivo'] or a['tipo_archivo'] != 'PMD'
+            or a['estado_insumo'] != 'PROCESADO' or a['estado_archivo'] != 'PROCESADO'
+            or a['fecha_contable'] != fecha_jornada or a['vigentes'] != 1 or a['vigente_del_archivo'] != 1
+            or type(a['total_registros']) is not int or a['total_registros'] <= 0
+            or not re.fullmatch(r'[0-9a-fA-F]{64}', str(a['checksum_sha256'] or '').strip())):
+        raise ValueError('Referencia PMD no vigente o inconsistente')
+    return a
+
+
 def validar_integridad(id_jornada, fecha_jornada, archivos, filas):
     """Valida integridad PMD antes del diagnostico monetario."""
     if type(id_jornada) is not int or id_jornada <= 0:
@@ -154,6 +168,9 @@ def validar_integridad(id_jornada, fecha_jornada, archivos, filas):
     if not filas:
         raise ValueError("Archivo PMD sin detalle")
 
+    if "total_registros" in archivo and len(filas) != archivo["total_registros"]:
+        raise ValueError("Cobertura PMD incompleta")
+
     claves = set()
 
     for fila in filas:
@@ -162,6 +179,9 @@ def validar_integridad(id_jornada, fecha_jornada, archivos, filas):
 
         if fila["fecha_contable"] != fecha_jornada:
             raise ValueError("Fecha de detalle diferente a jornada")
+
+        if type(fila["linea_origen"]) is not int or fila["linea_origen"] <= 0:
+            raise ValueError("Linea PMD invalida")
 
         clave = (fila["id_archivo"], fila["linea_origen"])
 

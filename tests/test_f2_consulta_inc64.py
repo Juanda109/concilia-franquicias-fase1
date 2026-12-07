@@ -3,6 +3,14 @@ from unittest.mock import patch
 from app.services.fase2.reporte_pmd_inc59 import consultar
 
 def test_consultar_sin_configuracion_preserva_inc59(monkeypatch):
+    monkeypatch.delenv('INC64_PLANTILLA_REGLAS', raising=False)
+    from unittest.mock import Mock as _MockInc64
+    monkeypatch.setattr(
+        'app.services.fase2.vinculo_catalogo_inc64.consultar_fecha_jornada',
+        _MockInc64(side_effect=AssertionError(
+            "INC59 sin configuracion no consulta fecha"
+        )),
+    )
     monkeypatch.delenv('INC64_REGISTRO_CATALOGOS', raising=False)
     base = {'id_jornada': 5683, 'certificado': False, 'columnas': list(range(11))}
     with patch('app.services.fase2.reporte_pmd_inc59.consultar_base', return_value=base), \

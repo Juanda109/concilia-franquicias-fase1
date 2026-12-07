@@ -48,6 +48,7 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
             h_ids = [ids[t] for t in ("HA22", "HA26", "HA32") if t in ids]
             canje, depo, carta, host = [], [], [], []
             evidencia_l6 = []
+            depo_inc021 = None
             if c_ids:
                 cur.execute("""
                     SELECT d.id_archivo, d.tipo_archivo, d.fecha_contable, d.cuenta,
@@ -55,6 +56,20 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                            COUNT(*)::integer AS cantidad,
                            COUNT(*) FILTER (WHERE d.comision_op_exitosas IS NULL)::integer AS nulos_comision,
                            SUM(d.comision_op_exitosas) AS total_comision,
+                           SUM(d.tii_recibida_emisor_visa_op_rever_ventas) AS total_tii,
+                           COUNT(*) FILTER (
+                               WHERE d.tii_recibida_emisor_visa_op_rever_ventas IS NULL
+                           )::integer AS nulos_tii,
+                           COUNT(*) FILTER (
+                               WHERE d.tipo IS DISTINCT FROM 'CREDITO'
+                                  OR d.tx IS DISTINCT FROM '26'
+                                  OR d.cod_error IS DISTINCT FROM '00'
+                                  OR d.vl_total IS NULL OR d.vl_interc IS NULL
+                                  OR d.tii_recibida_emisor_visa_op_rever_ventas IS NULL
+                                  OR d.tii_recibida_emisor_visa_op_rever_ventas = 0
+                                  OR d.tii_recibida_emisor_visa_op_rever_ventas
+                                      IS DISTINCT FROM (d.vl_total - d.vl_interc)
+                           )::integer AS inconsistencias_tii,
                            COUNT(*) FILTER (WHERE d.vl_total IS NULL)::integer AS nulos_total,
                            COUNT(*) FILTER (WHERE d.vl_interc IS NULL)::integer AS nulos_interc,
                            SUM(d.vl_total) AS total_valor,
@@ -69,7 +84,7 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                 """, (c_ids,))
                 canje = cur.fetchall()
             if d_ids:
-                cur.execute("""
+                cur.execute(r"""
                     SELECT d.id_archivo, d.fecha_contable, d.cuenta AS concepto, d.tipo_movimiento,
                            d.cod_oficina, d.indicador_cash_back, d.amex_nacional,
                            COUNT(*)::integer AS cantidad,
@@ -98,6 +113,22 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                              d.indicador_cash_back,d.amex_nacional
                 """, (d_ids,))
                 depo = cur.fetchall()
+                # INC021: read only the fields needed for literal DEPO rules.
+                # No PAN is returned; the positional marker is computed in SQL.
+                cur.execute("""
+                    SELECT d.id_archivo, d.linea_origen, d.fecha_contable,
+                           d.tipo_movimiento, d.cod_oficina, d.indicador_cash_back,
+                           d.amex_nacional, d.valor_total, d.valor_intercambio_2,
+                           d.tasa_de_intercambio,
+                           CASE WHEN d.no_tarjeta::text ~ '^[0-9]{19}$'
+                                THEN SUBSTRING(d.no_tarjeta::text FROM 4 FOR 2) = '03'
+                                ELSE NULL END AS marca_amex
+                    FROM public.con_depo_detalle d
+                    WHERE d.id_archivo = %s
+                    ORDER BY d.linea_origen
+                """, (d_ids[0],))
+                from app.services.fase2.clasificacion_depo_integral import reconstruir_td_inc021
+                depo_inc021 = reconstruir_td_inc021(cur, d_ids[0], j['fecha_contable'])
             if carta_ids:
                 cur.execute("""
                     SELECT d.id_archivo, d.fecha_contable, d.seccion, d.motivo_codigo,
@@ -116,7 +147,8 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                     ORDER BY d.id_archivo,d.seccion,primera_linea
                 """, (carta_ids,))
                 carta = cur.fetchall()
-                # Evidencia L6: conservar filas individuales y trazables.
+                # Evidencia L6: conservar filas individuales de ambas secciones.
+                # El motor selecciona por identidad semantica, no por linea fija.
                 # No agregar ni homologar importes en esta consulta.
                 cur.execute("""
                     SELECT d.id_archivo, a.nombre_archivo, a.checksum_sha256,
@@ -127,10 +159,7 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                     JOIN public.con_archivo_carga a
                       ON a.id_archivo = d.id_archivo
                     WHERE d.id_archivo = ANY(%s)
-                      AND (
-                            (d.seccion = 'CAI0228A' AND d.linea_origen = 9)
-                         OR (d.seccion = 'CAI0224A' AND d.linea_origen = 18)
-                      )
+                      AND d.seccion IN ('CAI0228A', 'CAI0224A')
                     ORDER BY d.seccion, d.linea_origen, d.id_carta_detalle
                 """, (carta_ids,))
                 evidencia_l6 = cur.fetchall()
@@ -149,6 +178,8 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                     ORDER BY h.cuenta,h.tx_host,h.id_archivo
                 """, (h_ids,))
                 host = cur.fetchall()
+            from app.services.fase2.trazabilidad_host_f2 import leer_trazabilidad
+            trazabilidad_host = leer_trazabilidad(cur, id_jornada, j["fecha_contable"], ids)
     catalogo_ruta = Path(__file__).resolve().parents[2] / "catalogos" / "cierre_credibanco_v67.json"
     catalogo = json.loads(catalogo_ruta.read_text(encoding="utf-8"))
     if catalogo.get("version_catalogo") != "CB-F2-V67-CIERRE-001":
@@ -158,6 +189,9 @@ def ejecutar(id_jornada: int, conexion_factory=None, *, reglas_diagnostico=None)
                            evidencia_l6=evidencia_l6,
                            aprobacion_l8=catalogo.get("aprobacion_l8"),
                            reglas_cruce=(reglas_diagnostico if reglas_diagnostico is not None else catalogo.get("reglas_cruce", ())))
+    resultado["host_trazabilidad_f1"] = trazabilidad_host
+    if depo_inc021 is not None:
+        resultado["depo_inc021"] = depo_inc021
     if reglas_diagnostico is not None:
         # Evidencia de origen, tomada del mismo snapshot PostgreSQL que el cierre.
         # No se convierte a cuenta Host salvo mediante la regla explicita de prueba.

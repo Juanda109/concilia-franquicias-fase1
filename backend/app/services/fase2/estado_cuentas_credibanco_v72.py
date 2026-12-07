@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from app.services.fase2.clasificacion_franquicias_v39 import CUENTAS_POR_FRANQUICIA
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 
 VERSION = 'V72'
 CUENTAS = tuple(CUENTAS_POR_FRANQUICIA['CREDIBANCO'])
@@ -72,7 +73,7 @@ def construir_estado_v72(id_jornada, fecha_contable, cobertura_host,
     for h in movimientos_host:
         cuenta = str(h.get('cuenta') or '').strip()
         fuente = str(h.get('tx_host') or '').strip().upper()
-        centro = str(h.get('centro') or '').strip()
+        centro = normalizar_centro_host(h.get('centro') or '')
         if cuenta in CUENTAS and cuenta not in indice and fuente in FUENTES and centro in ('', '17', '0017'):
             fuera[cuenta] += 1
 

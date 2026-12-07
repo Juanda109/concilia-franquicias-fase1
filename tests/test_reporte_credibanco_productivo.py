@@ -1,4 +1,5 @@
-from app.services.fase2.reporte_credibanco_productivo import construir
+from app.services.fase2.reporte_credibanco_productivo import construir, _cargar_catalogo
+from decimal import Decimal
 
 
 def base():
@@ -6,6 +7,7 @@ def base():
         "id_jornada": 2590,
         "fecha_contable": "2026-10-23",
         "certificado": False,
+        "insumos": [{"insumo": t, "estado": "PROCESADO_FECHA_VALIDADA"} for t in ("CAET", "CANT")],
         "totales_diagnosticos": [
             {"A": "017-CANJE RECIBIDO TARJETA CREDITO PAGOS", "B": 4, "C": "219.00", "D": "398.00"},
             {"A": "017-ORIGINAL REEMBOLSOS CREDITO", "B": 3, "C": "117.00", "D": "219.00"},
@@ -30,16 +32,9 @@ def base():
 
 
 def catalogo_test():
-    return {
-        "reglas": [
-            {"concepto": "017-CANJE RECIBIDO TARJETA CREDITO PAGOS", "cuenta": "299095302", "fila": 58, "formula_G": "x"},
-            {"concepto": "017-ORIGINAL REEMBOLSOS CREDITO", "cuenta": "299095302", "fila": 60, "formula_G": "x"},
-            {"concepto": "017-CANJE RECIBIDO TARJETA DEBITO REVERSIONES", "cuenta": "299095301", "fila": 67, "formula_G": "x"},
-            {"concepto": "017-ORIGINAL REEMBOLSOS DEBITO", "cuenta": "299095301", "fila": 69, "formula_G": "x"},
-            {"concepto": "017-REPRESENTACION  VENTA NAL (CENTRO 730)", "cuenta": "299095038", "fila": 80, "formula_F": "x"},
-            {"concepto": "017-COMISIONES NO EXITOSAS TD Y TC IMPUTABLES BANCO", "cuenta": "299095843", "fila": 92, "formula_F": "x"},
-        ]
-    }
+    # Usar las formulas literales versionadas, no expresiones ficticias.
+    filas = {58, 60, 67, 69, 80, 92}
+    return {"reglas": [r for r in _cargar_catalogo()["reglas"] if r["fila"] in filas]}
 
 def test_construye_matriz_documentada_sin_certificar():
     salida = construir(base(), catalogo_test())
@@ -50,12 +45,12 @@ def test_construye_matriz_documentada_sin_certificar():
     assert all(f["total_host_homologado"] is None for f in salida["filas"])
 
 
-def test_host_neto_no_suma_fuentes():
+def test_host_sintetico_no_publica_netos_ni_suma_fuentes():
     salida = construir(base(), catalogo_test())
     fila = next(f for f in salida["filas"] if f["cuenta"] == "299095302")
-    assert fila["ha22_neto"] == "100"
-    assert fila["ha26_neto"] == "101"
-    assert fila["ha32_neto"] == "101"
+    assert all(fila[k] is None for k in ("ha22_neto", "ha26_neto", "ha32_neto"))
+    assert all(salida["host_control_por_cuenta"]["299095302"][f]["estado"] ==
+               "HOST_SINTETICO_O_NO_VALIDADO" for f in ("HA22", "HA26", "HA32"))
     assert fila["total_host_homologado"] is None
 
 
@@ -75,15 +70,17 @@ def test_expone_vl_total_y_vl_interc_separados_y_depo_intercambio():
     assert canje["cantidad_operaciones"] == 4
     assert canje["vl_total"] == "398.00"
     assert canje["vl_interc"] == "219.00"
-    assert canje["valor_origen"] == "4"
+    assert Decimal(canje["valor_origen"]) == Decimal("219.00")
+    assert canje["unidad_origen"] == "IMPORTE_VL_INTERC"
     assert depo["vl_total"] == "220894.00"
-    assert depo["vl_interc"] == "700.00"
+    # El primer grupo no tiene intercambio; no publicar un subtotal parcial.
+    assert depo["vl_interc"] is None
     assert depo["cantidad_operaciones"] == 2
     assert depo["total_host_homologado"] is None
     assert depo["diferencia_homologada"] is None
 
 
-def test_totales_origen_acepta_clave_base_persistida_y_conserva_monetarios():
+def test_totales_origen_no_atribuye_clave_base_a_pagos():
     informe = base()
     informe["totales_diagnosticos"] = [
         {
@@ -95,11 +92,10 @@ def test_totales_origen_acepta_clave_base_persistida_y_conserva_monetarios():
     ]
     salida = construir(informe, catalogo_test())
     fila = next(f for f in salida["filas"] if f["fila_plantilla"] == 58)
-    assert fila["cantidad_operaciones"] == 8
-    assert fila["vl_interc"] == "0.0000"
-    assert fila["vl_total"] == "23494500.0000"
-    assert fila["valor_origen"] == "8"
-    assert fila["unidad_origen"] == "CANTIDAD_OPERACIONES"
+    assert fila["cantidad_operaciones"] is None
+    assert fila["vl_interc"] is None and fila["vl_total"] is None
+    assert fila["valor_origen"] is None
+    assert fila["unidad_origen"] == "SIN_COINCIDENCIA_NO_ACREDITA_CERO"
 
 
 def test_totales_origen_no_asigna_base_a_otros_conceptos():
@@ -114,17 +110,29 @@ def test_totales_origen_no_asigna_base_a_otros_conceptos():
     ]
     salida = construir(informe, catalogo_test())
     fila = next(f for f in salida["filas"] if f["fila_plantilla"] == 60)
-    assert fila["cantidad_operaciones"] == 0
-    assert fila["vl_total"] == "0.0000"
-    assert fila["vl_interc"] == "0.0000"
+    assert fila["cantidad_operaciones"] is None
+    assert fila["vl_total"] is None
+    assert fila["vl_interc"] is None
 
 
-def test_vlookup_sin_coincidencia_devuelve_cero_funcional():
+def test_vlookup_sin_coincidencia_no_acredita_cero_contable():
     informe = base()
     informe["totales_diagnosticos"] = []
     salida = construir(informe, catalogo_test())
     filas = {f["concepto"]: f for f in salida["filas"]}
-    assert filas["017-ORIGINAL REEMBOLSOS CREDITO"]["valor_origen"] == "0.0000"
-    assert filas["017-ORIGINAL REEMBOLSOS CREDITO"]["vl_total"] == "0.0000"
-    assert filas["017-ORIGINAL REEMBOLSOS CREDITO"]["vl_interc"] == "0.0000"
+    assert all(filas["017-ORIGINAL REEMBOLSOS CREDITO"][k] is None
+               for k in ("valor_origen", "vl_total", "vl_interc"))
     assert filas["017-CANJE RECIBIDO TARJETA CREDITO PAGOS"]["estado_conciliacion"] == "PENDIENTE_HOMOLOGACION"
+
+
+def test_depo_intercambio_completo_se_agrega_sin_perder_precision():
+    informe = base()
+    informe['depo_agregados_crudos'][0].update(cantidad=1, valor_intercambio_crudo='200.10')
+    informe['depo_agregados_crudos'].append({
+        'concepto': '017-VR. DEPOSITOS ELECTRONICOS NAL CONSIGNADOS',
+        'cantidad': 2, 'valor_total_crudo': '1000.00', 'valor_intercambio_crudo': '700.25'})
+    fila = next(f for f in construir(informe, catalogo_test())['filas'] if f['insumo']=='DEPO')
+    assert fila['cantidad_operaciones'] == 3
+    assert Decimal(fila['vl_total']) == Decimal('220894.00')
+    assert Decimal(fila['vl_interc']) == Decimal('900.35')
+    assert fila['total_host_homologado'] is None

@@ -51,20 +51,51 @@ def calcular(regla: str, celdas: Mapping[str, object], carta: Sequence[Mapping[s
     if r == "PM37-P29":
         valor=sum((v(f"P{i}") for i in range(15,27)),Decimal(0))
         return ResultadoRegla(r,"196095001221","P29","=SUM(P15:P26)",valor)
-    if r in {"PM37-G38","PM37-G39","PM37-G41"}:
-        if carta is None:
-            raise InsumoPendiente("Falta evidencia CARTA externa")
-        col={"PM37-G38":"D","PM37-G39":"E","PM37-G41":"G"}[r]
-        cuenta={"D":"419595021","E":"519030008","G":"419595022"}[col]
-        celda={"D":"G38","E":"G39","G":"G41"}[col]
-        etiqueta="     T O T A L E S   A   F A V O R"
-        valor=Decimal(0)
-        for n,fila in enumerate(carta,1):
-            if str(fila.get("B", "")) == etiqueta:
-                valor+=_d(fila.get(col),f"CARTA fila {n} col {col}")
-        return ResultadoRegla(r,cuenta,celda,f'=SUMIF([1]CARTA!$B$1:$B$1048576,"{etiqueta}",[1]CARTA!${col}$1:${col}$1048576)',valor)
+    if r.startswith('PM37-') and r[5:] in REGLAS_CARTA:
+        celda = r[5:]
+        cuenta, formula = REGLAS_CARTA[celda]
+        if not carta:
+            raise InsumoPendiente('Falta evidencia CARTA externa')
+        # SUMIF exacto (ignora mayusculas, conserva espacios y prefijos).
+        favor = '     T O T A L E S   A   F A V O R'
+        cargo = ('0    T O T A L E S   A   C A R G O',
+                 '     T O T A L E S   A   C A R G O',
+                 '1    T O T A L E S   A   C A R G O')
+        def sumar(criterios, col):
+            criterios = {x.casefold() for x in criterios}
+            return sum((_d(fila.get(col), f'CARTA fila {n} col {col}')
+                        for n, fila in enumerate(carta, 1)
+                        if isinstance(fila.get('B'), str) and fila['B'].casefold() in criterios), Decimal(0))
+        if celda in ('G38','G39','G40','G41'):
+            valor = sumar((favor,), {'G38':'D','G39':'E','G40':'F','G41':'G'}[celda])
+        elif celda in ('F94','F95'):
+            valor = sumar(cargo, {'F94':'D','F95':'E'}[celda])
+        else:
+            etiqueta = {'50':'                 VR A CARGO REDEBA',
+                        '52':'                 A FAVOR OUTCLEAR ',
+                        '55':'                 VR A CARGO DOC DE'}[celda[1:]]
+            base = sumar((etiqueta,), 'C')
+            activo = base < 0 if celda[0] == 'F' else base > 0
+            valor = (base if celda[1:] == '52' else -base) if activo else Decimal(0)
+        return ResultadoRegla(r, cuenta, celda, formula, valor)
     if r in {"PM37-F42","PM37-G42"}:
         col="F" if r.endswith("F42") else "G"
         valor=sum((v(f"{col}{i}") for i in range(6,42)),Decimal(0))
         return ResultadoRegla(r,"TOTALCANJ",f"{col}42",f"=SUM({col}6:{col}41)",valor)
     raise KeyError(f"Regla no autorizada: {regla}")
+
+
+REGLAS_CARTA = {
+    'G38': ('419595021', '=SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   F A V O R",[1]CARTA!$D$1:$D$1048576)'),
+    'G39': ('519030008', '=SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   F A V O R",[1]CARTA!$E$1:$E$1048576)'),
+    'G40': ('419595023', '=SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   F A V O R",[1]CARTA!$F$1:$F$1048576)'),
+    'G41': ('419595022', '=SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   F A V O R",[1]CARTA!$G$1:$G$1048576)'),
+    'F50': ('511595037', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO REDEBA",[1]CARTA!$C$1:$C$1048576)<0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO REDEBA",[1]CARTA!$C$1:$C$1048576)*-1,0)'),
+    'G50': ('511595037', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO REDEBA",[1]CARTA!$C$1:$C$1048576)>0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO REDEBA",[1]CARTA!$C$1:$C$1048576)*-1,0)'),
+    'F52': ('196095001839', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 A FAVOR OUTCLEAR ",[1]CARTA!$C$1:$C$1048576)<0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 A FAVOR OUTCLEAR ",[1]CARTA!$C$1:$C$1048576),0)'),
+    'G52': ('196095001839', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 A FAVOR OUTCLEAR ",[1]CARTA!$C$1:$C$1048576)>0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 A FAVOR OUTCLEAR ",[1]CARTA!$C$1:$C$1048576),0)'),
+    'F55': ('519095067', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO DOC DE",[1]CARTA!$C$1:$C$1048576)<0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO DOC DE",[1]CARTA!$C$1:$C$1048576)*-1,0)'),
+    'G55': ('519095067', '=IF(SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO DOC DE",[1]CARTA!$C$1:$C$1048576)>0,SUMIF([1]CARTA!$B$1:$B$1048576,"                 VR A CARGO DOC DE",[1]CARTA!$C$1:$C$1048576)*-1,0)'),
+    'F94': ('519030009', '=SUM(SUMIF([1]CARTA!$B$1:$B$1048576,"0    T O T A L E S   A   C A R G O",[1]CARTA!$D$1:$D$1048576),SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   C A R G O",[1]CARTA!$D$1:$D$1048576),SUMIF([1]CARTA!$B$1:$B$1048576,"1    T O T A L E S   A   C A R G O",[1]CARTA!$D$1:$D$1048576))'),
+    'F95': ('519030008', '=SUM(SUMIF([1]CARTA!$B$1:$B$1048576,"0    T O T A L E S   A   C A R G O",[1]CARTA!$E$1:$E$1048576),SUMIF([1]CARTA!$B$1:$B$1048576,"     T O T A L E S   A   C A R G O",[1]CARTA!$E$1:$E$1048576),SUMIF([1]CARTA!$B$1:$B$1048576,"1    T O T A L E S   A   C A R G O",[1]CARTA!$E$1:$E$1048576))'),
+}

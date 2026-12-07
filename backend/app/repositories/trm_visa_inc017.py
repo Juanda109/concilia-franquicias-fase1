@@ -23,36 +23,42 @@ class ErrorPersistenciaTRM(ValueError):
 def consultar_trm_vigente(id_jornada):
     if type(id_jornada) is not int or id_jornada <= 0:
         raise ErrorTRMVisa("Jornada invalida")
-
     with connection() as conn:
         with conn.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
+            return consultar_trm_cursor(cur, id_jornada)
 
-            cur.execute("""
-                SELECT fecha_contable
-                FROM public.con_jornada
-                WHERE id_jornada = %s
-            """, (id_jornada,))
 
-            jornada = cur.fetchone()
+def consultar_trm_cursor(cur, id_jornada):
+    """Lectura con cursor de tuplas dentro de la transaccion del llamador."""
+    if type(id_jornada) is not int or id_jornada <= 0:
+        raise ErrorTRMVisa("Jornada invalida")
 
-            if jornada is None:
-                raise LookupError("Jornada inexistente")
+    cur.execute("""
+        SELECT fecha_contable
+        FROM public.con_jornada
+        WHERE id_jornada = %s
+    """, (id_jornada,))
 
-            cur.execute("""
-                SELECT id_trm, version, fecha_referencia,
-                       trm_oficial, trm_aplicada, fuente,
-                       referencia_fuente,
-                       modificada_manualmente,
-                       justificacion, usuario_confirmacion,
-                       fecha_confirmacion
-                FROM public.con_trm_jornada
-                WHERE id_jornada = %s
-                ORDER BY version DESC
-                LIMIT 1
-            """, (id_jornada,))
+    jornada = cur.fetchone()
 
-            fila = cur.fetchone()
+    if jornada is None:
+        raise LookupError("Jornada inexistente")
+
+    cur.execute("""
+        SELECT id_trm, version, fecha_referencia,
+               trm_oficial, trm_aplicada, fuente,
+               referencia_fuente,
+               modificada_manualmente,
+               justificacion, usuario_confirmacion,
+               fecha_confirmacion
+        FROM public.con_trm_jornada
+        WHERE id_jornada = %s
+        ORDER BY version DESC
+        LIMIT 1
+    """, (id_jornada,))
+
+    fila = cur.fetchone()
 
     if fila is None:
         return {

@@ -9,8 +9,8 @@ import pytest
 from openpyxl import load_workbook
 
 from app.services.fase2.paridad_plantilla_inc021 import (
-    cargar_formulas,
-    evaluar,
+    cargar_celdas_estrictas,
+    evaluar_estricto,
     DependenciaNoResuelta,
 )
 
@@ -71,7 +71,7 @@ def plantilla():
     finally:
         libro.close()
 
-    formulas = cargar_formulas(ruta)
+    formulas = cargar_celdas_estrictas(ruta)
 
     libro = load_workbook(
         ruta,
@@ -106,7 +106,7 @@ def test_paridad_maestra_inc021(plantilla, celda):
     formulas, valores, cache = plantilla
 
     try:
-        resultado = evaluar(celda, valores, formulas)
+        resultado = evaluar_estricto(celda, formulas)
     except DependenciaNoResuelta as exc:
         pytest.fail(
             f"{celda}: dependencia no resuelta: {exc}"

@@ -6,11 +6,11 @@ from datetime import date
 from pathlib import Path
 
 
-def resolver_vinculo(id_jornada, fecha_contable, ruta_registro=None):
+def resolver_vinculo(id_jornada, fecha_contable, ruta_registro=None, *, solo_json=False):
     """Devuelve ruta autorizada o None si no hay registro configurado.
 
     Registro JSON: {"jornadas": {"123": {"fecha_contable": "YYYY-MM-DD",
-    "archivo": "ruta absoluta", "sha256": "64 caracteres hex"}}}.
+    "archivo": "ruta absoluta XLSX/XLSM/JSON", "sha256": "64 caracteres hex del archivo"}}}.
     """
     ruta_registro = ruta_registro or os.getenv('INC64_REGISTRO_CATALOGOS')
     if not ruta_registro:
@@ -31,8 +31,10 @@ def resolver_vinculo(id_jornada, fecha_contable, ruta_registro=None):
         raise ValueError('Fecha jornada/catalogo incompatible')
     archivo = Path(vinculo.get('archivo', ''))
     huella = vinculo.get('sha256')
-    if not archivo.is_absolute() or archivo.suffix.lower() not in ('.xlsx', '.xlsm'):
+    if not archivo.is_absolute() or archivo.suffix.lower() not in ('.xlsx', '.xlsm', '.json'):
         raise ValueError('Ruta catalogo INC64 invalida')
+    if solo_json and archivo.suffix.lower() != '.json':
+        raise ValueError('Vinculo Excel incompatible con modo JSON INC64')
     if not isinstance(huella, str) or len(huella) != 64 or any(c not in '0123456789abcdef' for c in huella.lower()):
         raise ValueError('Huella catalogo INC64 invalida')
     if not archivo.is_file():

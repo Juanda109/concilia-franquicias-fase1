@@ -3,6 +3,7 @@ Solo ejecuta reglas declarativas aprobadas; jamás inventa una fuente o un cero.
 """
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 
 FUENTES = ('HA22', 'HA26', 'HA32')
 CAMPOS = ('vl_total', 'vl_descue', 'vl_interc', 'comision_op_exitosas')
@@ -45,7 +46,7 @@ def evaluar_regla(regla, canje, host):
     contrapartida = [r for r in host if str(r.get('cuenta','')).strip() == str(regla['cuenta'])
                      and r.get('tx_host') == regla['fuente_host']
                      and str(r.get('fecha_contable')) == fecha
-                     and str(r.get('centro','')).strip().lstrip('0') == '17']
+                     and normalizar_centro_host(r.get('centro','')).lstrip('0') == '17']
     resultado = {'id_regla':regla['id_regla'],'cuenta':str(regla['cuenta']),
                  'concepto':regla['concepto'],'fuente_host':regla['fuente_host'],
                  'registros_origen':len(origen),'registros_host':len(contrapartida),

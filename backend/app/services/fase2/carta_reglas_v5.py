@@ -1,12 +1,13 @@
 """Reglas diagnosticas, sin plantilla ni homologacion implicita."""
 from decimal import Decimal
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 
 def evaluar(conceptos, host=None):
     salida=[]
     def add(fila, cuenta, destino, valor, estado, evidencia):
         salida.append(dict(fila_referencia=fila,cuenta=cuenta,destino=destino,valor=valor,estado=estado,evidencia=evidencia,certificado=False))
     # HA26: el filtro exacto evita incluir conceptos parecidos sin aprobacion.
-    h=[r for r in (host or []) if str(r.get('nucta'))=='196095001035' and str(r.get('descon','')).strip().upper()=='CREDIBANCO' and str(r.get('cedestin')) in ('17','0017') and str(r.get('empresa'))=='13']
+    h=[r for r in (host or []) if str(r.get('nucta'))=='196095001035' and str(r.get('descon','')).strip().upper()=='CREDIBANCO' and normalizar_centro_host(r.get('cedestin')) in ('17','0017') and str(r.get('empresa'))=='13']
     for destino,campo in [('F4','haber'),('G4','debe')]:
         valido=bool(h) and all(isinstance(r.get(campo),Decimal) and r[campo].is_finite() for r in h)
         add(4,'196095001035',destino,sum((r[campo] for r in h),Decimal(0)) if valido else None,'DIAGNOSTICO' if valido else 'HOST_O_FILTRO_PENDIENTE',h)

@@ -9,8 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from psycopg import Error as PsycopgError
 
 from app.api.propuesta_trm_visa_inc017 import consultar_fecha_contable
-from app.repositories.trm_visa_inc017 import registrar_confirmacion_trm
-from app.services.fase2.trm_visa_inc017 import validar_trm
+from app.repositories.trm_visa_inc017 import (
+    registrar_confirmacion_trm, ErrorPersistenciaTRM,
+)
+from app.services.fase2.trm_visa_inc017 import validar_trm, ErrorTRMVisa
 
 router = APIRouter(prefix="/api/v1/jornadas", tags=["TRM Visa Fase 2"])
 
@@ -67,7 +69,12 @@ def confirmar_trm(
             fuente="MANUAL_USUARIO",
             referencia_fuente=None,
             modificada_manualmente=True,
-            justificacion=None,
+            # Evidencia automatica del modo de ingreso, no una declaracion
+            # atribuida al usuario ni una certificacion de la tasa.
+            justificacion=(
+                "Registro inicial manual en QA: tasa ingresada en la interfaz; "
+                "sin consulta ni certificacion de fuente oficial."
+            ),
             usuario_autenticado=identidad.usuario,
         )
     except HTTPException:
@@ -76,5 +83,9 @@ def confirmar_trm(
         raise HTTPException(404, "Jornada inexistente") from exc
     except PsycopgError as exc:
         raise HTTPException(503, "Base de datos no disponible") from exc
+    except ErrorPersistenciaTRM as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ErrorTRMVisa as exc:
+        raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "TRM o estado de jornada inconsistente") from exc

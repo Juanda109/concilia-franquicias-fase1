@@ -140,7 +140,16 @@ def test_api_error_integridad():
     assert respuesta.status_code == 503
 
 
-def test_consultar_misma_jornada():
+def test_consultar_misma_jornada(monkeypatch):
+    monkeypatch.delenv('INC64_REGISTRO_CATALOGOS', raising=False)
+    monkeypatch.delenv('INC64_PLANTILLA_REGLAS', raising=False)
+    from unittest.mock import Mock as _MockInc64
+    monkeypatch.setattr(
+        'app.services.fase2.vinculo_catalogo_inc64.consultar_fecha_jornada',
+        _MockInc64(side_effect=AssertionError(
+            "INC59 sin configuracion no consulta fecha"
+        )),
+    )
     from app.services.fase2.reporte_pmd_inc59 import consultar
 
     base = reporte_base()

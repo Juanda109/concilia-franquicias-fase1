@@ -176,17 +176,3 @@ def consultar_visa_documental(id_jornada: int):
         ) from exc
 
     return resultado
-
-
-@router.get('/{id_jornada}/visa/conceptos')
-def consultar_visa_conceptos(id_jornada: int):
-    from psycopg import Error as PsycopgError
-    from app.services.fase2.conceptos_visa import consultar_conceptos_visa
-    if id_jornada <= 0:
-        raise HTTPException(422, 'Jornada invalida')
-    try:
-        return consultar_conceptos_visa(id_jornada)
-    except LookupError as exc:
-        raise HTTPException(404, 'Jornada inexistente') from exc
-    except PsycopgError as exc:
-        raise HTTPException(503, 'Conceptos Visa no disponibles') from exc

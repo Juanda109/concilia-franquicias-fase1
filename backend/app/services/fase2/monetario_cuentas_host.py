@@ -1,6 +1,7 @@
 """Cobertura monetaria Host de solo lectura."""
 from decimal import Decimal
 from app.repositories.database import connection
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 
 FUENTES = ("HA22", "HA26", "HA32")
 CERO = Decimal("0.00")
@@ -45,7 +46,7 @@ def calcular_monetario_host(id_jornada, cuentas):
     for identificador, cuenta, centro, fuente, debe, haber in filas:
         cuenta = str(cuenta).strip()
         fuente = str(fuente).strip().upper()
-        centro = "" if centro is None else str(centro).strip()
+        centro = normalizar_centro_host(centro)
 
         if identificador in vistos:
             continue

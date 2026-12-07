@@ -253,8 +253,20 @@ from app.api import confirmar_trm_visa_inc017
 app.include_router(confirmar_trm_visa_inc017.router)
 
 
+# RECON360 Fase 3.
+# Acceso denegado por defecto hasta integracion corporativa.
+from fase3.api.recon360_diagnostic import router as recon360_router
+app.include_router(recon360_router)
 
 # INC035 - Exportacion tecnica diaria de solo lectura.
 # TODO: integrar estados funcionales y plantillas definitivas.
 from app.api.exportacion_inc035 import router as exportacion_inc035_router
 app.include_router(exportacion_inc035_router)
+
+from app.api.batch_integrado_v10 import router as batch_integrado_v10_router
+app.include_router(batch_integrado_v10_router)
+from app.api.conciliacion_v11 import router as conciliacion_v11_router
+app.include_router(conciliacion_v11_router)
+
+from app.api.host_batch import router as host_batch_router
+app.include_router(host_batch_router)

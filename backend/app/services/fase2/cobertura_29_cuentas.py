@@ -1,6 +1,7 @@
 """Cobertura de las 29 cuentas contables de Concilia V1."""
 
 from app.services.catalogo_cuentas_host import cargar_cuentas_host
+from app.services.fase2.centro_host_lectura import normalizar_centro_host
 
 
 def construir_cobertura_cuentas(movimientos):
@@ -20,7 +21,7 @@ def construir_cobertura_cuentas(movimientos):
 
     for movimiento in movimientos:
         cuenta = str(movimiento.get("cuenta") or "").strip()
-        centro = str(movimiento.get("centro") or "").strip()
+        centro = normalizar_centro_host(movimiento.get("centro") or "")
 
         if cuenta not in resultado:
             continue
