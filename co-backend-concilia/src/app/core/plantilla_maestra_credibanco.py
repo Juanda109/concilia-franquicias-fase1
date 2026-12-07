@@ -193,6 +193,17 @@ def _faltante(insumo: str) -> Celda:
     return None, f"INSUMO_{insumo}_FALTANTE"
 
 
+def marcar_carga_incompleta(plantilla: dict, tipo: str) -> None:
+    """Un insumo con carga incompleta entra al motor como faltante; su estado
+    debe decir la causa real (INSUMO_<x>_CARGA_INCOMPLETA), no "faltante"."""
+    insumos = {"CAET": ("CAET_CANT",), "CANT": ("CAET_CANT",), "CARTA_COMPENSACION": ("CARTA",),
+               "HA22": ("HA22",)}.get(tipo, (tipo,))
+    for bloque in plantilla.get("bloques", []):
+        for fila in bloque.get("filas", []):
+            if fila.get("estado") in {f"INSUMO_{i}_FALTANTE" for i in insumos}:
+                fila["estado"] = f"INSUMO_{tipo}_CARGA_INCOMPLETA"
+
+
 def _fila(fila: int, cuenta: str, concepto: str, *, debito: Celda | None = None,
           credito: Celda | None = None, formula: str, fuente: str, nota: str | None = None) -> dict:
     celdas = [c for c in (debito, credito) if c is not None]
