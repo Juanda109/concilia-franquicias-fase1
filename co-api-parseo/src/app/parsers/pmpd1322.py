@@ -22,8 +22,14 @@ Programas conocidos:
   MPLS5431  CONSISTENCIA: RECIBIDAS NO ENCONTRADAS
   MPLS5432  CONSISTENCIA: ENCONTRADAS CON MONTO DIFERENTE
   MPLS5433  (errores en reversos, encabezado aun sin muestra real)
+  MPLS5435  LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS, variante Redeban
+            (mismo layout que el 5434, FECHA: 00-00-0000 y sin oficina;
+            muestra real COBP...MPLC5435.D1261130.TXT)
                                         -> insumo PMPD1322_REDEBAN
                                            (INCID-REDEBAN-2)
+
+En produccion los archivos llegan como COBP.MP.FISD1.MPD1322.MPLC543x.
+D1AAMMDD.TXT (antes COBD...).
 
 Las columnas de detalle no se leen por posiciones fijas sino a partir del
 encabezado de columnas de cada pagina: cada texto de la linea se asigna a la
@@ -34,6 +40,17 @@ derecha y pueden empezar antes que su titulo).
 El listado trae el numero de tarjeta completo: se enmascara (6 primeros + 4
 ultimos) antes de persistir, igual que cualquier secuencia de 13-19 digitos
 que pase Luhn en la linea original guardada (PCI DSS).
+
+Validaciones tomadas del parser "Host batch" (rama feature/fase1-host-batch-
+consolidacion), adaptadas a este parser:
+  - Toda incidencia trae NUMERO REFERENCIA y C. INC.; en el 5434 tambien
+    IMPORTE (INCIDENCIA_INCOMPLETA, bloquea el archivo).
+  - FECHA: 00-00-0000 en la cabecera no es error: queda como diagnostico
+    FECHA_LISTADO_NULA y la fecha en NULL.
+  - En el 5434, una incidencia sin la linea del comercio queda como
+    diagnostico INCIDENCIA_SIN_COMERCIO.
+La FECHA: de la cabecera es la de impresion del listado (puede ser posterior a
+la del nombre del archivo), por eso no se compara con la jornada.
 """
 import re
 from datetime import datetime
@@ -46,7 +63,7 @@ from app.parsers.base import Parser
 
 ANCHO = 133
 PROGRAMAS_INCIDENCIAS = ("MPLS5434",)
-PROGRAMAS_REDEBAN = ("MPLS5431", "MPLS5432", "MPLS5433")
+PROGRAMAS_REDEBAN = ("MPLS5431", "MPLS5432", "MPLS5433", "MPLS5435")
 
 # Titulo de columna (sin guiones de relleno) -> campo del registro.
 CAMPOS = {
@@ -107,9 +124,18 @@ def _columnas(cuerpo: str):
     el inicio de la siguiente columna (la ultima llega al final de linea)."""
     titulos = [(m.start(), m.group()) for m in _RE_TEXTO.finditer(cuerpo)]
     cols = []
+    ini_guion = None
     for i, (ini, titulo) in enumerate(titulos):
         fin = titulos[i + 1][0] if i + 1 < len(titulos) else ANCHO
         limpio = titulo.lstrip("- ").strip()
+        if not limpio:
+            # Un titulo que es solo guiones (" -   NUMERO" del 5434/5435) no es
+            # columna: su espacio es de la siguiente. En el 5435 el NUMERO
+            # viene como "0000001" desde la columna 2, bajo ese guion.
+            ini_guion = ini if ini_guion is None else ini_guion
+            continue
+        if ini_guion is not None:
+            ini, ini_guion = ini_guion, None
         cols.append((ini, fin, CAMPOS.get(limpio), limpio))
     return cols
 
@@ -183,7 +209,15 @@ def leer_listado(lineas: list[str], tipo: str = "PMPD1322"):
                       "numero_pagina": None, "oficina": None}
             m = _RE_FECHA.search(cuerpo)
             if m:
-                pagina["fecha_listado"] = m.group(1)
+                if m.group(1) == "00-00-0000":
+                    diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_NULA",
+                                                    "La cabecera trae FECHA: 00-00-0000", m.group(1)))
+                else:
+                    try:
+                        pagina["fecha_listado"] = _fecha(m.group(1))
+                    except ValueError:
+                        diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_INVALIDA",
+                                                        "Fecha de cabecera no reconocida", m.group(1)))
             cabeceras.append(pagina)
             estado, actual = "cabecera", None
             continue
@@ -255,6 +289,22 @@ def _validar_programa(cabeceras, permitidos, errores, tipo):
                                         f"{prog or 'una cabecera sin programa'}", prog))
 
 
+def _validar_completa(inc, requeridos, errores):
+    faltan = [c for c in requeridos if not inc.get(c)]
+    if faltan:
+        errores.append(RecordError(inc["numero_linea"], None, "INCIDENCIA_INCOMPLETA",
+                                   "Incidencia sin " + ", ".join(c.upper() for c in faltan),
+                                   inc.get("numero")))
+
+
+def _controles_fecha(cabeceras, controles):
+    fechas = sorted({c["fecha_listado"] for c in cabeceras if c["fecha_listado"]})
+    controles.append({"codigo": "FECHA_LISTADO", "obtenido": fechas[0] if len(fechas) == 1 else fechas or None})
+
+
+VERSION = "3"
+
+
 def _convertir(inc, errores):
     """Convierte importes y fecha in place; acumula errores por campo."""
     for campo in CAMPOS_IMPORTE:
@@ -276,6 +326,7 @@ class PMPD1322Parser(Parser):
     """MPLS5434 MEP-INCIDENCIAS -> CON_PMPD1322_INCIDENCIA (padre) +
     CON_PMPD1322_OPERACION (detalle, una por incidencia)."""
     tipo_insumo = "PMPD1322"
+    version = VERSION
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
@@ -287,7 +338,11 @@ class PMPD1322Parser(Parser):
         result.diagnosticos.extend(diagnosticos)
         _validar_programa(cabeceras, PROGRAMAS_INCIDENCIAS, result.errors, self.tipo_insumo)
         for inc in incidencias:
+            _validar_completa(inc, ("numero_referencia", "codigo_incidencia", "importe"), result.errors)
             _convertir(inc, result.errors)
+            if not inc.get("descripcion"):
+                result.diagnosticos.append(RecordError(inc["numero_linea"], "DESCRIPCION", "INCIDENCIA_SIN_COMERCIO",
+                                                       "La incidencia no trae la linea del comercio", inc.get("numero")))
         if result.errors:
             return result
         for i, inc in enumerate(incidencias):
@@ -305,15 +360,18 @@ class PMPD1322Parser(Parser):
                 "codigo_mo": inc.get("codigo_mo"), "numero_pagina": inc.get("numero_pagina"),
             })
         result.controls.append({"codigo": "TOTAL_INCIDENCIAS", "obtenido": len(incidencias)})
+        _controles_fecha(cabeceras, result.controls)
         result.controls.append({"codigo": "TOTAL_IMPORTE",
                                 "obtenido": str(sum((r["importe"] or Decimal(0)) for r in result.records))})
         return result
 
 
 class PMPD1322RedebanParser(Parser):
-    """INCID-REDEBAN-2: listados de consistencia MPLS5431/5432/5433 ->
+    """INCID-REDEBAN-2: listados MPLS5431/5432/5433 (consistencia) y MPLS5435
+    (incidencias Redeban, con tarjeta, fecha, importe y COD M/O) ->
     CON_PMPD1322_CONSISTENCIA (una fila por incidencia)."""
     tipo_insumo = "PMPD1322_REDEBAN"
+    version = VERSION
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
@@ -325,6 +383,7 @@ class PMPD1322RedebanParser(Parser):
         result.diagnosticos.extend(diagnosticos)
         _validar_programa(cabeceras, PROGRAMAS_REDEBAN, result.errors, self.tipo_insumo)
         for inc in incidencias:
+            _validar_completa(inc, ("numero_referencia", "codigo_incidencia"), result.errors)
             _convertir(inc, result.errors)
         if result.errors:
             return result
@@ -333,15 +392,19 @@ class PMPD1322RedebanParser(Parser):
             result.records.append({
                 "numero_linea": inc["numero_linea"], "programa": inc["programa"],
                 "titulo_listado": titulo.get(inc["programa"]),
-                "fecha_listado": _fecha(inc["fecha_listado"]) if inc.get("fecha_listado") else None,
+                "fecha_listado": inc.get("fecha_listado"),
                 "numero_pagina": inc["numero_pagina"], "oficina": inc.get("oficina"),
                 "numero": inc.get("numero"), "numero_referencia": inc.get("numero_referencia"),
                 "codigo_incidencia": inc.get("codigo_incidencia"), "razon": inc.get("razon"),
                 "codigo_solicitud": inc.get("codigo_solicitud"), "motivo_razon": inc.get("motivo_razon"),
                 "numero_chargeback": inc.get("numero_chargeback"),
                 "importe_actual": inc.get("importe_actual"), "importe_incoming": inc.get("importe_incoming"),
+                "numero_tarjeta": enmascarar_tarjeta(inc.get("numero_tarjeta")) or None,
+                "fecha_operacion": inc.get("fecha_operacion"), "importe": inc.get("importe"),
+                "codigo_mo": inc.get("codigo_mo"),
                 "descripcion": inc.get("descripcion"), "linea_original": inc["linea_original"],
             })
         result.controls.append({"codigo": "TOTAL_INCIDENCIAS", "obtenido": len(result.records)})
+        _controles_fecha(cabeceras, result.controls)
         result.controls.append({"codigo": "PROGRAMAS", "obtenido": sorted({c["programa"] for c in cabeceras})})
         return result

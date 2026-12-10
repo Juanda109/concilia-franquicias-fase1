@@ -63,25 +63,30 @@ def test_vss_dia_de_un_digito():
 
 
 def test_pmpd1322_incidencias_mplc5434():
-    assert validar_nombre("PMPD1322", "COBD.MP.FISD1.MPD1322.MPLC5434.D1261113.TXT", "2026-11-13") == (True, True, "2026-11-13")
-    for nombre in ["COBD.MP.FISD1.MPD1322.MPLC5431.D1261113.TXT", "GOF.MP.FISD1.MPD1322.MP132210.MPLC5434.D1261113",
-                   "COBD.MP.FISD1.MPD1322.MPLC5434.D261113.TXT"]:
-        assert validar_nombre("PMPD1322", nombre, "2026-11-13") == (True, False, None), nombre
+    for prefijo in ("COBP", "COBD"):
+        nombre = f"{prefijo}.MP.FISD1.MPD1322.MPLC5434.D1261130.TXT"
+        assert validar_nombre("PMPD1322", nombre, "2026-11-30") == (True, True, "2026-11-30")
+    for nombre in ["COBP.MP.FISD1.MPD1322.MPLC5431.D1261130.TXT", "COBP.MP.FISD1.MPD1322.MPLC5435.D1261130.TXT",
+                   "GOF.MP.FISD1.MPD1322.MP132210.MPLC5434.D1261130", "COBP.MP.FISD1.MPD1322.MPLC5434.D261130.TXT",
+                   "COBX.MP.FISD1.MPD1322.MPLC5434.D1261130.TXT"]:
+        assert validar_nombre("PMPD1322", nombre, "2026-11-30") == (True, False, None), nombre
 
 
-def test_pmpd1322_redeban_listados_de_consistencia():
-    for prog in ("5431", "5432", "5433"):
-        nombre = f"COBD.MP.FISD1.MPD1322.MPLC{prog}.D1261125.TXT"
-        assert validar_nombre("PMPD1322_REDEBAN", nombre, "2026-11-25") == (True, True, "2026-11-25")
-    assert validar_nombre("PMPD1322_REDEBAN", "COBD.MP.FISD1.MPD1322.MPLC5434.D1261125.TXT", "2026-11-25")[1] is False
-    assert "MPLC5431" in formato_esperado("PMPD1322_REDEBAN")
+def test_pmpd1322_redeban_5435_y_consistencia():
+    for prog in ("5435", "5431", "5432", "5433"):
+        for prefijo in ("COBP", "COBD"):
+            nombre = f"{prefijo}.MP.FISD1.MPD1322.MPLC{prog}.D1261130.TXT"
+            assert validar_nombre("PMPD1322_REDEBAN", nombre, "2026-11-30") == (True, True, "2026-11-30")
+    assert validar_nombre("PMPD1322_REDEBAN", "COBP.MP.FISD1.MPD1322.MPLC5434.D1261130.TXT", "2026-11-30")[1] is False
+    assert "MPLC5435" in formato_esperado("PMPD1322_REDEBAN")
 
 
-def test_pmrd8000_trae_la_fecha_del_dia_anterior():
-    nombre = "PMRD8000_GEN-ARCH-OUTG-ASCRED_F261112.TXT"
-    assert fecha_esperada_archivo("PMRD8000", "2026-11-13") == "2026-11-12"
-    assert validar_nombre("PMRD8000", nombre, "2026-11-12") == (True, True, "2026-11-12")
-    assert validar_nombre("PMRD8000", nombre.lower(), "2026-11-12")[1] is True
-    for malo in ["CAET_F261119_SINTETICO.txt", "PMRD8000_F261112.TXT", "PMRD8000_GEN-ARCH-OUTG-ASCRED_F20261112.TXT"]:
-        assert validar_nombre("PMRD8000", malo, "2026-11-12") == (True, False, None), malo
-    assert "PMRD8000_GEN-ARCH-OUTG-ASCRED_FAAMMDD.TXT" in formato_esperado("PMRD8000")
+def test_pmrd8000_nombre_de_produccion_y_misma_fecha_de_la_jornada():
+    assert fecha_esperada_archivo("PMRD8000", "2026-11-30") == "2026-11-30"
+    for nombre in ["COBP.MP.FJSD1.MRD8000.MRLS7801.F261130.TXT", "PMRD8000_GEN-ARCH-OUTG-ASCRED_F261130.TXT"]:
+        assert validar_nombre("PMRD8000", nombre, "2026-11-30") == (True, True, "2026-11-30"), nombre
+        assert validar_nombre("PMRD8000", nombre.lower(), "2026-11-30")[1] is True
+    for malo in ["CAET_F261119_SINTETICO.txt", "PMRD8000_F261130.TXT", "PMRD8000_GEN-ARCH-OUTG-ASCRED_F20261130.TXT",
+                 "COBP.MP.FJSD1.MRD8000.MRLS7802.F261130.TXT", "COBP.MP.FJSD1.MRD8000.MRLS7801.D1261130.TXT"]:
+        assert validar_nombre("PMRD8000", malo, "2026-11-30") == (True, False, None), malo
+    assert "COBP.MP.FJSD1.MRD8000.MRLS7801.FAAMMDD.TXT" in formato_esperado("PMRD8000")

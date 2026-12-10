@@ -1,9 +1,9 @@
 """Lectura comun de los listados Host de texto (spool de impresora) PMPD1322 y
 PMRD8000, con las mismas validaciones de entrada que el resto de parsers:
 ARCHIVO_VACIO si no hay contenido y HEADER_INVALIDO si el archivo no es un
-listado de texto (ej. se cargo un Excel, un PDF o un binario en el insumo
-equivocado). Nunca se copia contenido binario a los errores: Postgres no acepta
-NUL en columnas de texto."""
+listado de texto (ej. se cargo un Excel o un PDF en el insumo equivocado).
+Los NUL se convierten en espacios antes de leer: Postgres no acepta NUL en
+columnas de texto y nunca deben llegar a los resultados ni a los errores."""
 from pathlib import Path
 
 from app.ingestion.result import IngestionResult, RecordError
@@ -30,9 +30,13 @@ def leer_texto(source: Path, result: IngestionResult, nombre_listado: str) -> li
                                              f"Encabezado {nombre_listado} no coincide: el archivo es {que_es}, "
                                              f"no un listado de texto Host"))
             return None
-    if b"\x00" in datos:
-        result.errors.append(RecordError(1, None, "HEADER_INVALIDO",
-                                         f"Encabezado {nombre_listado} no coincide: el archivo no es un listado de texto Host"))
+    # El spool real de produccion (ej. COBP...MRLS7801.F261130.TXT) rellena con
+    # NUL las lineas vacias del formulario: se tratan como espacios, igual que
+    # el "Host batch". Un binario que no sea listado igual falla despues en la
+    # validacion del encabezado de cada parser (HEADER_INVALIDO).
+    datos = datos.replace(b"\x00", b" ")
+    if not datos.strip():
+        result.errors.append(RecordError(None, None, "ARCHIVO_VACIO", "El archivo no tiene contenido"))
         return None
     texto = datos.decode("latin-1")
     return texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
