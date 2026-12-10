@@ -1,0 +1,1582 @@
+openapi: 3.1.0
+info:
+  title: Concilia Franquicias Fase 1 - Backend
+  version: 2.4.0
+  description: 'API del servicio co-backend-concilia. Generada del código de la rama main (commit a0bd83d, imagen
+    v1.25).
+
+
+    Autenticación: las rutas /api/v1/* exigen la cookie de sesión `session_token`, que se obtiene con POST /api/v0/auth/oidc/exchange
+    (Nauthilus). Una sola sesión activa por usuario.
+
+
+    Los importes de los cierres viajan como texto decimal para no perder precisión.'
+paths:
+  /api/v0/auth/oidc/exchange:
+    post:
+      tags:
+      - Auth
+      summary: Iniciar sesión
+      operationId: oidc_exchange
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExchangeRequest'
+        required: true
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionIniciada'
+          headers:
+            Set-Cookie:
+              description: session_token; HttpOnly; Secure; SameSite=Lax
+              schema:
+                type: string
+        '401':
+          description: Código o identidad inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Usuario sin rol autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Usuario sin rol GIAM autorizado:
+                  value:
+                    detail: Usuario sin rol GIAM autorizado
+        '404':
+          description: Autenticación desactivada (solo en local)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '503':
+          description: Nauthilus no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: Cambia el código de Nauthilus por la cookie de sesión.
+  /api/v0/me:
+    get:
+      tags:
+      - Auth
+      summary: Usuario de la sesión
+      operationId: me
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionActual'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+      description: Datos del usuario con sesión activa.
+      security:
+      - sesion: []
+  /api/v0/auth/logout:
+    post:
+      tags:
+      - Auth
+      summary: Cerrar sesión
+      operationId: logout
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionCerrada'
+      description: Elimina la sesión y la cookie.
+      security:
+      - {}
+      - sesion: []
+  /health:
+    get:
+      summary: Estado del servicio
+      operationId: health
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+      tags:
+      - Salud
+  /api/v1/jornadas:
+    get:
+      summary: Consultar o crear la jornada de una fecha
+      operationId: jornadas
+      parameters:
+      - name: fechaContable
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Fechacontable
+          format: date
+          examples:
+          - '2026-11-30'
+        description: Fecha contable, AAAA-MM-DD
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Jornada'
+        '400':
+          description: La fecha no tiene formato AAAA-MM-DD
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                FECHA_INVALIDA:
+                  value:
+                    detail: FECHA_INVALIDA
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Jornadas
+      description: Si la fecha no tiene jornada, la crea. También crea las filas de los insumos que falten.
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}:
+    get:
+      summary: Detalle de la jornada
+      operationId: jornada_detalle
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Jornada'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: La jornada no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Jornadas
+      description: Estado de la jornada y de cada insumo.
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}/cierre-credibanco:
+    get:
+      summary: Cierre Credibanco y Plantilla Maestra
+      operationId: cierre_credibanco
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CierreCredibanco'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: La jornada no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Conciliación
+      description: 'CAET, CANT, DEPO y Carta de compensación contra HA22, HA26 y HA32, con la Plantilla Maestra,
+        los rechazos G65, el control MRLS7801 y la cobertura. Es un diagnóstico: no certifica la conciliación contable.'
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}/cierre-redeban:
+    get:
+      summary: Cuadre Redeban
+      operationId: cierre_redeban
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CierreRedeban'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: La jornada no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Conciliación
+      description: PMD homologado a cuenta contable, comparado con cada fuente Host por separado.
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}/conciliacion-visa:
+    get:
+      summary: Conciliación VISA
+      operationId: conciliacion_visa
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConciliacionVisa'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: La jornada no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Conciliación
+      description: Liquidación VISA con capturas manuales, controles VSS contra International SS y asiento contra
+        Host.
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}/conciliacion-visa/capturas:
+    post:
+      summary: Guardar capturas manuales VISA
+      operationId: capturar_visa
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturaVisa'
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConciliacionVisa'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: La jornada no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+        '422':
+          description: Captura inválida (detail es texto) o cuerpo mal formado (detail es lista)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/Error'
+                - $ref: '#/components/schemas/HTTPValidationError'
+              examples:
+                CAPTURA_VACIA:
+                  value:
+                    detail: CAPTURA_VACIA
+                CAMPO_NO_CAPTURABLE:
+                  value:
+                    detail: CAMPO_NO_CAPTURABLE:X1
+                VALOR_INVALIDO:
+                  value:
+                    detail: VALOR_INVALIDO:M169
+                DEMASIADOS_DECIMALES:
+                  value:
+                    detail: DEMASIADOS_DECIMALES:M169
+                TRM_NO_POSITIVA:
+                  value:
+                    detail: TRM_NO_POSITIVA
+      tags:
+      - Conciliación
+      description: Guarda los valores que se digitan a mano. Cada cambio crea una versión nueva. Responde la conciliación
+        recalculada.
+      security:
+      - sesion: []
+  /api/v1/archivos/{id_archivo}/errores:
+    get:
+      summary: Motivo del error o rechazo
+      operationId: archivo_errores
+      parameters:
+      - name: id_archivo
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Archivo
+        description: Identificador del archivo
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroresArchivo'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: El archivo no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ARCHIVO_NO_ENCONTRADO:
+                  value:
+                    detail: ARCHIVO_NO_ENCONTRADO
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Archivos
+      description: Nombre del archivo y motivo guardado del error o rechazo.
+      security:
+      - sesion: []
+  /api/v1/archivos/{id_archivo}/contenido:
+    get:
+      summary: Contenido paginado del insumo
+      operationId: contenido
+      parameters:
+      - name: id_archivo
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Archivo
+        description: Identificador del archivo
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+          title: Page
+          minimum: 0
+        description: Página, desde 0
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 30
+          title: Pagesize
+          minimum: 1
+          maximum: 100
+        description: Filas por página, de 1 a 100
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContenidoArchivo'
+        '400':
+          description: page < 0, o pageSize fuera de 1 a 100
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                PAGINACION_INVALIDA:
+                  value:
+                    detail: PAGINACION_INVALIDA
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: El archivo no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ARCHIVO_NO_ENCONTRADO:
+                  value:
+                    detail: ARCHIVO_NO_ENCONTRADO
+        '409':
+          description: El archivo aún no tiene contenido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ARCHIVO_NO_DISPONIBLE:
+                  value:
+                    detail: ARCHIVO_NO_DISPONIBLE
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Archivos
+      description: En estado Error o Rechazado devuelve items vacío y el motivo en motivoEstado.
+      security:
+      - sesion: []
+  /api/v1/archivos/{id_archivo}:
+    delete:
+      summary: Eliminar la carga
+      operationId: eliminar_archivo
+      parameters:
+      - name: id_archivo
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Archivo
+        description: Identificador del archivo
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchivoEliminado'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: El archivo no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ARCHIVO_NO_ENCONTRADO:
+                  value:
+                    detail: ARCHIVO_NO_ENCONTRADO
+        '409':
+          description: El estado no permite eliminar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ELIMINACION_NO_PERMITIDA:
+                  value:
+                    detail: ELIMINACION_NO_PERMITIDA
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Archivos
+      description: Borra el original, los registros procesados y deja el insumo listo para cargarse de nuevo.
+      security:
+      - sesion: []
+  /api/v1/jornadas/{id_jornada}/archivos:
+    post:
+      summary: Cargar un insumo
+      operationId: cargar_archivo_original
+      parameters:
+      - name: id_jornada
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id Jornada
+        description: Identificador de la jornada
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Correlation-Id
+        description: Identificador de trazabilidad, opcional
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_cargar_archivo_original_api_v1_jornadas__id_jornada__archivos_post'
+      responses:
+        '200':
+          description: Correcto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CargaAceptada'
+        '400':
+          description: El nombre no cumple el formato del insumo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                NOMBRE_ARCHIVO_INVALIDO:
+                  value:
+                    detail: 'NOMBRE_ARCHIVO_INVALIDO: ...'
+        '401':
+          description: Sin sesión o sesión vencida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                Sin sesión activa:
+                  value:
+                    detail: Sin sesión activa
+                Sesión expirada o inválida:
+                  value:
+                    detail: Sesión expirada o inválida
+        '404':
+          description: No existe la jornada o el archivo, o el archivo es de otra jornada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                JORNADA_NO_ENCONTRADA:
+                  value:
+                    detail: JORNADA_NO_ENCONTRADA
+                ARCHIVO_NO_ENCONTRADO:
+                  value:
+                    detail: ARCHIVO_NO_ENCONTRADO
+                ARCHIVO_NO_PERTENECE_A_JORNADA:
+                  value:
+                    detail: ARCHIVO_NO_PERTENECE_A_JORNADA
+        '409':
+          description: El insumo no admite carga en su estado actual, o la fecha del archivo no corresponde
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                CARGA_NO_PERMITIDA:
+                  value:
+                    detail: CARGA_NO_PERMITIDA
+                FECHA_NO_COINCIDE_CON_ARCHIVO:
+                  value:
+                    detail: 'FECHA_NO_COINCIDE_CON_ARCHIVO: ...'
+        '422':
+          description: Parámetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      tags:
+      - Archivos
+      description: 'Recibe el archivo, lo guarda en MinIO y lo procesa en segundo plano: un 200 significa aceptado,
+        no procesado. El avance se consulta en GET /api/v1/jornadas/{id_jornada}. `idArchivo` es el del insumo,
+        tomado de esa misma consulta.'
+      security:
+      - sesion: []
+components:
+  schemas:
+    Body_cargar_archivo_original_api_v1_jornadas__id_jornada__archivos_post:
+      properties:
+        idArchivo:
+          type: integer
+          title: Idarchivo
+        archivo:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: Archivo
+      type: object
+      required:
+      - idArchivo
+      - archivo
+      title: Body_cargar_archivo_original_api_v1_jornadas__id_jornada__archivos_post
+    CapturaVisa:
+      properties:
+        valores:
+          additionalProperties:
+            anyOf:
+            - type: string
+            - type: 'null'
+          type: object
+          title: Valores
+          description: 'Campos admitidos: M169, L170, L169, L172, N179, N180, M177, L162'
+          propertyNames:
+            enum:
+            - M169
+            - L170
+            - L169
+            - L172
+            - N179
+            - N180
+            - M177
+            - L162
+          minProperties: 1
+        observacion:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Observacion
+      type: object
+      required:
+      - valores
+      title: CapturaVisa
+      description: Cada valor va como texto decimal; null borra el campo.
+      examples:
+      - valores:
+          M169: '4012.35'
+          L170: '1500.00'
+        observacion: TRM del correo
+    ExchangeRequest:
+      properties:
+        code:
+          type: string
+          minLength: 1
+          title: Code
+        redirect_uri:
+          type: string
+          minLength: 1
+          title: Redirect Uri
+        code_verifier:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code Verifier
+      type: object
+      required:
+      - code
+      - redirect_uri
+      title: ExchangeRequest
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    Error:
+      type: object
+      properties:
+        detail:
+          type: string
+      required:
+      - detail
+    Usuario:
+      type: object
+      properties:
+        sub:
+          type: string
+        email:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        roles:
+          type: array
+          items:
+            type: string
+      required:
+      - sub
+      - email
+      - name
+      - roles
+    SesionIniciada:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        user:
+          $ref: '#/components/schemas/Usuario'
+      required:
+      - authenticated
+      - user
+    SesionActual:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        sub:
+          type: string
+        email:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        roles:
+          type: array
+          items:
+            type: string
+      required:
+      - authenticated
+      - sub
+      - email
+      - name
+      - roles
+    SesionCerrada:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        endSessionUrl:
+          type:
+          - string
+          - 'null'
+          description: URL para cerrar también la sesión en Nauthilus; null si no aplica.
+      required:
+      - authenticated
+      - endSessionUrl
+    Salud:
+      type: object
+      properties:
+        status:
+          type: string
+          examples:
+          - UP
+      required:
+      - status
+    Insumo:
+      type: object
+      properties:
+        idArchivo:
+          type: integer
+        fuente:
+          type: string
+          enum:
+          - HOST
+          - CREDIBANCO
+          - REDEBAN
+          - VISA
+        tipoInsumo:
+          $ref: '#/components/schemas/TipoInsumo'
+        nombreArchivo:
+          type:
+          - string
+          - 'null'
+        totalRegistros:
+          type:
+          - integer
+          - 'null'
+        estadoRecepcion:
+          type: string
+          enum:
+          - ESPERADO
+          - RECIBIDO
+          - NO_RECIBIDO
+          - RECHAZADO
+        estadoProcesamiento:
+          type: string
+          enum:
+          - PENDIENTE
+          - PROCESANDO
+          - PROCESADO
+          - ERROR
+        accionesPermitidas:
+          type: array
+          items:
+            type: string
+            enum:
+            - VER_CONTENIDO
+            - CARGAR_ARCHIVO_ORIGINAL
+            - ELIMINAR_ARCHIVO
+      required:
+      - idArchivo
+      - fuente
+      - tipoInsumo
+      - nombreArchivo
+      - totalRegistros
+      - estadoRecepcion
+      - estadoProcesamiento
+      - accionesPermitidas
+    TipoInsumo:
+      type: string
+      enum:
+      - PMPD1322
+      - PMRD8000
+      - PMPD1322_REDEBAN
+      - HA22
+      - HA26
+      - HA32
+      - CAET
+      - CANT
+      - DEPO
+      - CARTA_COMPENSACION
+      - PMD
+      - VSS
+      - ISS
+    Jornada:
+      type: object
+      properties:
+        idJornada:
+          type: integer
+        fechaContable:
+          type: string
+          format: date
+        estado:
+          type: string
+          enum:
+          - PENDIENTE
+          - CON_NOVEDAD
+          - EN_PROCESO
+          - COMPLETA
+          - ERROR
+        archivosEsperados:
+          type: integer
+        archivosRecibidos:
+          type: integer
+        archivosProcesados:
+          type: integer
+        archivosConError:
+          type: integer
+        insumos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Insumo'
+      required:
+      - idJornada
+      - fechaContable
+      - estado
+      - archivosEsperados
+      - archivosRecibidos
+      - archivosProcesados
+      - archivosConError
+      - insumos
+    CargaAceptada:
+      type: object
+      properties:
+        idSolicitud:
+          type: string
+          format: uuid
+        idJornada:
+          type: integer
+        idArchivo:
+          type: integer
+        estado:
+          type: string
+          enum:
+          - ACEPTADO
+        mensaje:
+          type: string
+      required:
+      - idSolicitud
+      - idJornada
+      - idArchivo
+      - estado
+      - mensaje
+    ArchivoEliminado:
+      type: object
+      properties:
+        idArchivo:
+          type: integer
+        estado:
+          type: string
+          enum:
+          - ELIMINADO
+      required:
+      - idArchivo
+      - estado
+    ErroresArchivo:
+      type: object
+      properties:
+        idArchivo:
+          type: integer
+        nombreArchivo:
+          type:
+          - string
+          - 'null'
+        tipoInsumo:
+          $ref: '#/components/schemas/TipoInsumo'
+        motivoEstado:
+          type:
+          - string
+          - 'null'
+      required:
+      - idArchivo
+      - nombreArchivo
+      - tipoInsumo
+      - motivoEstado
+    ContenidoArchivo:
+      type: object
+      properties:
+        idArchivo:
+          type: integer
+        tipoInsumo:
+          $ref: '#/components/schemas/TipoInsumo'
+        nombreArchivo:
+          type:
+          - string
+          - 'null'
+        estadoRecepcion:
+          type: string
+          enum:
+          - ESPERADO
+          - RECIBIDO
+          - NO_RECIBIDO
+          - RECHAZADO
+        estadoProcesamiento:
+          type: string
+          enum:
+          - PENDIENTE
+          - PROCESANDO
+          - PROCESADO
+          - ERROR
+        correlationId:
+          type:
+          - string
+          - 'null'
+        headers:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              label:
+                type: string
+            required:
+            - key
+            - label
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            description: Una fila; las claves son las de headers y dependen del tipo de insumo.
+        motivoEstado:
+          type:
+          - string
+          - 'null'
+        pagination:
+          type: object
+          properties:
+            page:
+              type: integer
+            pageSize:
+              type: integer
+            totalItems:
+              type: integer
+            totalPages:
+              type: integer
+          required:
+          - page
+          - pageSize
+          - totalItems
+          - totalPages
+      required:
+      - idArchivo
+      - tipoInsumo
+      - nombreArchivo
+      - estadoRecepcion
+      - estadoProcesamiento
+      - correlationId
+      - headers
+      - items
+      - motivoEstado
+      - pagination
+    Cobertura:
+      type: object
+      properties:
+        completa:
+          type: boolean
+        insumos_incompletos:
+          type: array
+          items:
+            type: string
+        archivos:
+          type: array
+          items:
+            type: object
+            properties:
+              insumo:
+                type: string
+              id_archivo:
+                type: integer
+              declarados:
+                type:
+                - integer
+                - 'null'
+              persistidos:
+                type:
+                - integer
+                - 'null'
+              completa:
+                type: boolean
+            required:
+            - insumo
+            - id_archivo
+            - declarados
+            - persistidos
+            - completa
+        regla:
+          type: string
+      required:
+      - completa
+      - insumos_incompletos
+      - archivos
+      - regla
+      description: Filas guardadas contra los registros declarados por el parseo. Un insumo incompleto no entra
+        al cálculo.
+    CampoCaptura:
+      type: object
+      properties:
+        campo:
+          type: string
+          enum:
+          - M169
+          - L170
+          - L169
+          - L172
+          - N179
+          - N180
+          - M177
+          - L162
+        etiqueta:
+          type: string
+        unidad:
+          type: string
+        decimales:
+          type: integer
+        requerido:
+          type: boolean
+        plantilla:
+          type: string
+      required:
+      - campo
+      - etiqueta
+      - unidad
+      - decimales
+      - requerido
+      - plantilla
+    PlantillaMaestra:
+      type: object
+      properties:
+        estado:
+          type: string
+        bloques:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        controles:
+          type: object
+          additionalProperties: true
+        contabilidad_depositos:
+          type: object
+          additionalProperties: true
+        fuera_de_alcance:
+          type: array
+          items:
+            type: string
+        advertencias:
+          type: array
+          items:
+            type: string
+        cobertura:
+          $ref: '#/components/schemas/Cobertura'
+        rechazos_g65:
+          type: object
+          additionalProperties: true
+          description: Candidato de la celda G65 (cuenta 196095001830) desde MPLS5434. No suma en los subtotales.
+        control_pmrd8000:
+          type: object
+          additionalProperties: true
+          description: Control MRLS7801 por sección.
+      required:
+      - estado
+      - bloques
+      - controles
+      - contabilidad_depositos
+      - fuera_de_alcance
+      - advertencias
+      - cobertura
+      - rechazos_g65
+      - control_pmrd8000
+    CierreCredibanco:
+      type: object
+      properties:
+        id_jornada:
+          type: integer
+        fecha_contable:
+          type: string
+          format: date
+        alcance:
+          type: array
+          items:
+            type: string
+        estado:
+          type: string
+        ejecucion:
+          type: string
+        insumos:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        carta_posicion_neta:
+          type: object
+          additionalProperties: true
+        control_canje_carta:
+          type: object
+          additionalProperties: true
+        depo_agregados_crudos:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        totales_diagnosticos:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        host_por_cuenta_y_fuente:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        cruces_host_credibanco_diagnosticos:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        plantilla_maestra:
+          $ref: '#/components/schemas/PlantillaMaestra'
+        pendientes:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        nota:
+          type: string
+      required:
+      - id_jornada
+      - fecha_contable
+      - alcance
+      - estado
+      - ejecucion
+      - insumos
+      - carta_posicion_neta
+      - control_canje_carta
+      - depo_agregados_crudos
+      - totales_diagnosticos
+      - host_por_cuenta_y_fuente
+      - cruces_host_credibanco_diagnosticos
+      - plantilla_maestra
+      - pendientes
+      - nota
+    ConciliacionVisa:
+      type: object
+      properties:
+        id_jornada:
+          type: integer
+        fecha_contable:
+          type: string
+          format: date
+        modelo:
+          type: string
+        estado:
+          type: string
+          enum:
+          - LIQUIDACION_CALCULADA
+          - CAPTURA_PENDIENTE
+        insumos:
+          type: object
+          additionalProperties: true
+        controles:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        vss:
+          type: object
+          additionalProperties: true
+        iss:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        campos_captura:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampoCaptura'
+        liquidacion:
+          type: object
+          additionalProperties: true
+        resumen:
+          type: object
+          additionalProperties: true
+        cuentas:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pendientes:
+          type: array
+          items:
+            type: string
+        advertencias:
+          type: array
+          items:
+            type: string
+        cobertura:
+          $ref: '#/components/schemas/Cobertura'
+      required:
+      - id_jornada
+      - fecha_contable
+      - modelo
+      - estado
+      - insumos
+      - controles
+      - vss
+      - iss
+      - campos_captura
+      - liquidacion
+      - resumen
+      - cuentas
+      - pendientes
+      - advertencias
+      - cobertura
+    CierreRedeban:
+      type: object
+      properties:
+        id_jornada:
+          type: integer
+        fecha_contable:
+          type: string
+          format: date
+        catalogo:
+          type: object
+          additionalProperties: true
+        fuentes_host_procesadas:
+          type: array
+          items:
+            type: string
+            enum:
+            - HA22
+            - HA26
+            - HA32
+        estado:
+          type: string
+          enum:
+          - CUADRE_CALCULADO
+          - INSUMO_PMD_FALTANTE
+        resumen:
+          type: object
+          additionalProperties: true
+        cuentas:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        validador:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        codigos_pmd_sin_estructura:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        codigos_pmd_cobertura_parcial:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        movimientos_pmd_sin_cuenta:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        filas_tipo_inconsistente:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        cobertura:
+          $ref: '#/components/schemas/Cobertura'
+        advertencias:
+          type: array
+          items:
+            type: string
+      required:
+      - id_jornada
+      - fecha_contable
+      - catalogo
+      - fuentes_host_procesadas
+      - estado
+      - resumen
+      - cuentas
+      - validador
+      - codigos_pmd_sin_estructura
+      - codigos_pmd_cobertura_parcial
+      - movimientos_pmd_sin_cuenta
+      - filas_tipo_inconsistente
+      - cobertura
+  securitySchemes:
+    sesion:
+      type: apiKey
+      in: cookie
+      name: session_token
+servers:
+- url: https://co-ccrcs-frontend-concilia-ccrcs-genai-dev.apps.work.ocp.co.igrupobbva
+  description: OKD desarrollo (a través del frontend)
+- url: http://co-backend-concilia:8080
+  description: Interno del clúster
+- url: http://localhost:8080
+  description: Local (docker compose)
+tags:
+- name: Auth
+  description: Inicio y cierre de sesión
+- name: Jornadas
+  description: Jornada contable y estado de sus insumos
+- name: Archivos
+  description: Carga, consulta y eliminación de insumos
+- name: Conciliación
+  description: Cierres Credibanco, Redeban y VISA
+- name: Salud
+  description: Estado del servicio
