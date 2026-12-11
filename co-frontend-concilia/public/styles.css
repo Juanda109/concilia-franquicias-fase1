@@ -158,6 +158,16 @@ td{padding:9px 8px;border-bottom:1px solid #edf0f2;white-space:nowrap}
 .fc b{display:block;margin-top:4px;color:var(--core);font-size:11px}
 .summaryFlow{margin-bottom:12px}
 
+/* Vista "Mastercard · Formato PMD" */
+.pmdScroll{max-height:68vh;overflow:auto}
+.pmdTable{min-width:1550px}
+.pmdTable thead{position:sticky;top:0;z-index:2;background:var(--light)}
+.pmdTable thead th{background:var(--light)}
+.pmdTable th.pmdGrupo{text-align:center;border-bottom:1px solid var(--line)}
+.pmdTable td.pmdProducto{min-width:270px;white-space:pre-wrap}
+.pmdTable td.num{white-space:nowrap}
+.pmdTable tr.pmdControl td{background:#f3f7fa;font-weight:700}
+
 .toolbar{display:flex;gap:7px;margin-bottom:10px}
 .search,.select{border:1px solid var(--line);background:#fff;padding:8px;font-size:9px}
 .search{flex:1}

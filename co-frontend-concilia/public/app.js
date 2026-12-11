@@ -1136,7 +1136,9 @@ let filasReporte = [];
 // "plantilla" (principal): la Plantilla Maestra Credibanco, misma hoja que
 // diligencia Operaciones.
 // "resumida": 11 columnas, solo netos (maqueta v3.0).
-const VISTAS_RESULTADO = ['plantilla', 'resumida'];
+// "mastercard": filas del archivo PMD con la estructura de su hoja (producto,
+// nivel, débito, crédito, total), las mismas que usa el cuadre Redeban.
+const VISTAS_RESULTADO = ['plantilla', 'resumida', 'mastercard'];
 let vistaResultado = 'plantilla';
 try {
   const guardada = localStorage.getItem('concilia.vistaResultado');
@@ -1271,12 +1273,14 @@ function renderReporteUnificado() {
         <div class="actionbar" role="group" aria-label="Vista de resultados" style="margin-top:0">
           <button type="button" class="btn" data-vista-resultado="plantilla" onclick="cambiarVistaResultado('plantilla')">Plantilla Maestra</button>
           <button type="button" class="btn" data-vista-resultado="resumida" onclick="cambiarVistaResultado('resumida')">Vista resumida</button>
+          <button type="button" class="btn" data-vista-resultado="mastercard" onclick="cambiarVistaResultado('mastercard')">Mastercard · Formato PMD</button>
         </div>
       </div>
     </div>
     ${trmCardHtml()}
     <div id="reconAvisosCobertura"></div>
     <div id="reconVistaPlantilla"></div>
+    <div id="reconVistaMastercard"></div>
     <div class="card" style="padding:0" data-solo-resumida><div class="tableScroll"><table class="reconTable"><thead id="reconHead"></thead><tbody id="reconBody"></tbody></table></div></div>
     <p class="filterHint" data-solo-resumida>VL Total: valor de origen de la franquicia (Credibanco: total del concepto; Redeban: neto PMD; Visa: valor esperado del asiento). Valor intercambio: valor de la franquicia que compara la regla Credibanco. Subrayado: la fuente Host que se compara para esa cuenta; HA22, HA26 y HA32 no se suman entre sí. —: no disponible / sin movimientos Host. Total rechazos: sin fuente calculada todavía.</p>
     <div class="actionbar" style="justify-content:flex-end" data-solo-resumida>
@@ -1307,16 +1311,23 @@ function renderTablaResultado() {
     b.setAttribute('aria-pressed', String(activa));
   });
   const esPlantilla = vistaResultado === 'plantilla';
+  const esMastercard = vistaResultado === 'mastercard';
   const avisos = el('reconAvisosCobertura');
   if (avisos) avisos.innerHTML = avisoCoberturaHtml();
-  document.querySelectorAll('#reconResultados [data-solo-resumida]').forEach((x) => { x.hidden = esPlantilla; });
+  document.querySelectorAll('#reconResultados [data-solo-resumida]').forEach((x) => { x.hidden = esPlantilla || esMastercard; });
+  const mastercard = el('reconVistaMastercard');
+  if (mastercard) {
+    mastercard.hidden = !esMastercard;
+    if (esMastercard) renderVistaMastercardPmd(mastercard);
+    else mastercard.replaceChildren();
+  }
   const plantilla = el('reconVistaPlantilla');
   if (plantilla) {
     plantilla.hidden = !esPlantilla;
     if (esPlantilla) renderPaginaPlantillaMaestra(plantilla);
     else plantilla.replaceChildren();
   }
-  if (esPlantilla) {
+  if (esPlantilla || esMastercard) {
     const traz = el('reconTrazabilidad');
     if (traz) traz.hidden = true;
   }
@@ -2151,6 +2162,51 @@ function renderPaginaPlantillaMaestra(cont) {
     </tr></thead><tbody>${filasPlantillaHtml(filas, p)}</tbody></table></div></div>`;
 }
 
+// ---- Vista "Mastercard · Formato PMD" ----
+// Filas del archivo PMD tal como vienen en su hoja, sin homologar a cuentas
+// ni certificar: el cuadre contra Host está en la vista resumida (Redeban).
+const COLUMNAS_PMD_MEDIDAS = [
+  ['cantidad', 'Cantidad'], ['valor', 'Valor'], ['comision_intercambio', 'Comisión Intercambio'],
+  ['comision_admin', 'Comisión Administrativa'], ['neto', 'Neto'],
+];
+const cantidadPmd = (v) => (v != null ? Number(v).toLocaleString('es-CO') : '—');
+
+function renderVistaMastercardPmd(cont) {
+  if (!cont) return;
+  const d = ultimoCierreRedeban;
+  if (!d) {
+    cont.innerHTML = '<div class="emptyDetail">No se pudo consultar el archivo PMD de esta jornada.</div>';
+    return;
+  }
+  const filas = Array.isArray(d.filas_pmd) ? d.filas_pmd : [];
+  if (d.estado === 'INSUMO_PMD_FALTANTE' || !filas.length) {
+    cont.innerHTML = '<div class="explain"><b>Sin archivo PMD procesado.</b> Carga el insumo PMD de esta jornada en Insumos para ver el formato PMD.</div>';
+    return;
+  }
+  const control = filas.filter((f) => f.info === 'CONTROL').length;
+  const celdas = (f, lado) => COLUMNAS_PMD_MEDIDAS.map(([k]) => {
+    const v = f[`${lado}_${k}`];
+    return `<td class="num">${k === 'cantidad' ? cantidadPmd(v) : money(v)}</td>`;
+  }).join('');
+  const cuerpo = filas.map((f) => `<tr${f.info === 'CONTROL' ? ' class="pmdControl"' : ''}>
+      <td class="pmdProducto">${esc(f.producto_servicio || '—')}</td><td>${esc(f.nivel || '—')}</td>
+      ${celdas(f, 'debito')}${celdas(f, 'credito')}
+      <td class="num">${money(f.total)}</td><td>${f.info ? `<span class="tag info">${esc(f.info)}</span>` : ''}</td>
+    </tr>`).join('');
+  const medidas = COLUMNAS_PMD_MEDIDAS.map(([, t]) => `<th class="num">${t}</th>`).join('');
+  cont.innerHTML = `
+    <h3 class="section">Mastercard · Formato PMD</h3>
+    <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Medidas por producto y nivel, con la estructura de la hoja PMD.</p>
+    <div class="flow summaryFlow">
+      <div class="fc"><small>FILAS PMD</small><b>${filas.length}</b></div>
+      <div class="fc"><small>FILAS DE CONTROL</small><b>${control}</b></div>
+    </div>
+    <p class="friendlyNote">Valores tal como vienen en el archivo PMD, sin homologar a cuentas contables ni certificar. —: campo vacío en el archivo (no es cero). Las filas <b>CONTROL</b> son los totales del propio archivo. El cuadre de estas operaciones contra Host está en la <b>Vista resumida</b> (franquicia Redeban).</p>
+    <div class="card" style="padding:0"><div class="tableScroll pmdScroll"><table class="reconTable pmdTable"><thead>
+      <tr><th rowspan="2">Producto / Servicio</th><th rowspan="2">Nivel</th><th colspan="5" class="pmdGrupo">DÉBITO</th><th colspan="5" class="pmdGrupo">CRÉDITO</th><th rowspan="2" class="num">Total</th><th rowspan="2">INFO</th></tr>
+      <tr>${medidas}${medidas}</tr>
+    </thead><tbody>${cuerpo}</tbody></table></div></div>`;
+}
 
 // ---- Conciliación Redeban: cuadre con la hoja ESTRUCTURA (ver cierre-redeban) ----
 // Cada código de operación PMD se asigna a una cuenta con la homologación de la

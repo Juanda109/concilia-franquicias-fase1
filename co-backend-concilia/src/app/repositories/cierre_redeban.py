@@ -132,4 +132,26 @@ class CierreRedebanRepository:
             inventario_host=_cargar_inventario_host(),
         )
         resultado["cobertura"] = cobertura
+        resultado["filas_pmd"] = filas_pmd_formato(pmd_filas)
         return resultado
+
+
+_CAMPOS_PMD = ("DEBITO_CANTIDAD", "DEBITO_VALOR", "DEBITO_COMISION_INTERCAMBIO", "DEBITO_COMISION_ADMIN",
+               "DEBITO_NETO", "CREDITO_CANTIDAD", "CREDITO_VALOR", "CREDITO_COMISION_INTERCAMBIO",
+               "CREDITO_COMISION_ADMIN", "CREDITO_NETO", "TOTAL")
+
+
+def filas_pmd_formato(pmd_filas: list[dict]) -> list[dict]:
+    """Filas del PMD tal como vienen en la hoja (producto, nivel, debito, credito,
+    total) para la vista "Mastercard - Formato PMD". Importes como texto para no
+    perder decimales; un campo vacio queda None, nunca 0."""
+    return [
+        {
+            "numero_linea": f["numero_linea"],
+            "producto_servicio": f["PRODUCTO_SERVICIO"],
+            "nivel": f["NIVEL"],
+            **{k.lower(): (None if f[k] is None else str(f[k])) for k in _CAMPOS_PMD},
+            "info": "CONTROL" if f["ES_CONTROL"] else None,
+        }
+        for f in pmd_filas
+    ]
