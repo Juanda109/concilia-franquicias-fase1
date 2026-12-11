@@ -57,6 +57,10 @@ services:
       PARSEO_API_URL: http://parseo:8081
       PAGE_SIZE: "30"
       MAX_PAGE_SIZE: "100"
+      # Agente IA: la clave se toma del entorno o de un archivo .env (ignorado
+      # por Git) junto a este. Sin ella, el chat avisa que no esta configurado.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AGENTE_MODELO: ${AGENTE_MODELO:-}
     volumes:
       - concilia_storage:/data/storage
     depends_on:

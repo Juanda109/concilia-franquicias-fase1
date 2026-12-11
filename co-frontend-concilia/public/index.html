@@ -141,61 +141,20 @@
       <div class="head">
         <div>
           <h1>Agente IA de Conciliación</h1>
-          <p>La IA se activa únicamente sobre excepciones que no pudieron explicarse con las reglas vigentes. El usuario interactúa mediante decisiones guiadas, no como un chat.</p>
+          <p>Pregunta por los insumos, los movimientos o el resultado de la conciliación. El agente consulta los datos, pero no los modifica.</p>
         </div>
-        <span class="tag info">IA por excepción</span>
+        <button type="button" class="btn" id="chatNueva">Nueva conversación</button>
       </div>
-      <div class="explain"><b>Vista previa de UX — no funcional.</b> Este flujo es un storyboard: los textos de la IA (causa, confianza, evidencia) son guiones fijos del mockup de referencia, no un análisis real. No hay motor de IA ni de reglas conectado en este proyecto todavía.</div>
-
-      <div class="lifecycle">
-        <div class="life on"><small>1</small><b>Diferencia</b></div>
-        <div class="life"><small>2</small><b>Análisis IA</b></div>
-        <div class="life"><small>3</small><b>Confirmar causa</b></div>
-        <div class="life"><small>4</small><b>Proponer regla</b></div>
-        <div class="life"><small>5</small><b>Reejecutar</b></div>
+      <div class="card chat">
+        <div id="chatMensajes" class="chatMensajes" role="log" aria-label="Conversación con el Agente IA"></div>
+        <div id="chatEstado" class="chatEstado" role="status" aria-live="polite"></div>
+        <form id="chatForm" class="chatForm">
+          <textarea id="chatTexto" rows="2" maxlength="4000" placeholder="Escribe tu pregunta…" aria-label="Pregunta para el Agente IA"></textarea>
+          <button type="submit" class="btn primary" id="chatEnviar">Enviar</button>
+          <button type="button" class="btn" id="chatDetener" hidden>Detener</button>
+        </form>
+        <p class="chatNota">El agente puede equivocarse: verifica las cifras antes de usarlas. No escribas números de tarjeta.</p>
       </div>
-
-      <div class="card">
-        <div class="title"><span id="aiCaseTitle">Caso de ejemplo · Redeban / Cuenta ...829</span> <span id="aiState" class="tag warn">Excepción</span></div>
-        <div class="flow">
-          <div class="fc"><small>VALOR FRANQUICIA</small><b id="aiValFranquicia">$245.900.000</b></div>
-          <div class="fc"><small>VALOR HOST</small><b id="aiValHost">$245.911.000</b></div>
-          <div class="fc"><small>DIFERENCIA</small><b id="caseDiff" style="color:var(--red)">$11.000</b></div>
-          <div class="fc"><small>REGLAS</small><b id="ruleVersion">Versión 18</b></div>
-        </div>
-        <div id="aiResult" class="alert" style="margin-top:12px">
-          <b>Excepción no resuelta por reglas vigentes</b>
-          <p>Las reglas vigentes no pudieron cerrar automáticamente esta diferencia de ejemplo.</p>
-          <button class="btn primary" onclick="runGovernedAI()">Analizar diferencia con IA (demo)</button>
-        </div>
-      </div>
-
-      <div id="afterAI" class="card section" style="display:none">
-        <div class="title">Propuesta del Agente IA <span class="tag info">94% confianza</span></div>
-        <div class="alert">
-          <b>Posible causa: movimiento posterior en Host</b>
-          <p>Se encontró un movimiento adicional por <b>$11.000</b> posterior al archivo de Redeban. Coinciden cuenta, importe y contexto. (Ejemplo)</p>
-          <div class="actionbar">
-            <button class="btn primary" onclick="confirmCause()">Confirmar causa</button>
-            <button class="btn" onclick="discardCause()">Descartar hipótesis</button>
-            <button class="btn" onclick="openEmailDraft()">Generar borrador de correo</button>
-          </div>
-          <div class="decisionDone">✓ Decisión registrada. Este paso ya no admite cambios en la demo.</div>
-        </div>
-      </div>
-
-      <div id="confirmedCause" class="card section" style="display:none">
-        <div class="title">Causa confirmada por Operaciones <span class="tag ok">Confirmada</span></div>
-        <div class="friendlyNote"><b>Movimiento posterior en Host.</b> La explicación quedó registrada. Confirmar la causa no altera importes ni contabilidad.</div>
-        <div class="aiNext"><b>Siguiente acción recomendada:</b> si esta causa debe automatizarse para futuras ejecuciones, se puede preparar la regla y reejecutar el caso en una sola acción (simulado).</div>
-        <div class="actionbar">
-          <button id="btnAutomatizar" class="btn primary" onclick="automateAndReprocess()">Aplicar regla y reejecutar (demo)</button>
-          <button class="btn" onclick="openEmailDraft()">Generar borrador de correo</button>
-        </div>
-        <div class="decisionDone">✓ Automatización ejecutada. No se requiere otra acción sobre este caso.</div>
-      </div>
-
-      <div id="reprocessResult" class="card section" style="display:none"></div>
     </section>
     </div>
   </main>
@@ -220,5 +179,6 @@
 <script src="config.js"></script>
 <script src="plantilla_maestra_layout.js"></script>
 <script src="app.js"></script>
+<script src="agente.js"></script>
 </body>
 </html>

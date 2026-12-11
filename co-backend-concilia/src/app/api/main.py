@@ -15,6 +15,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from app.api.agente_router import router as agente_router
 from app.api.auth_router import router as auth_router
 from app.auth.session import COOKIE_NAME, read_session
 from app.core.auth_config import auth_settings
@@ -51,6 +52,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Correlation-Id"],
 )
 app.include_router(auth_router)
+app.include_router(agente_router)
 
 @app.middleware("http")
 async def protect_api(request: Request, call_next):

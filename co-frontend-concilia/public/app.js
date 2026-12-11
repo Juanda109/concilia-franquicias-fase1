@@ -832,6 +832,7 @@ function go(id, btn) {
   if (btn) btn.classList.add('active');
   window.scrollTo(0, 0);
   if (id === 'conciliacion') entrarAConciliacion();
+  if (id === 'ia') entrarAlAgente();
 }
 
 // ---- Conciliación: diagnóstico real Credibanco F2 (ver cierre-credibanco) ----
@@ -1405,16 +1406,13 @@ function toggleTrazabilidadHost() {
   destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// "Análisis IA": abre el Agente IA (vista previa, no funcional) con los
-// valores reales de la fila.
+// "Análisis IA": le pregunta al Agente IA por la cuenta de la fila (ver agente.js).
 function analizarConIA(i) {
   const f = filasReporte[i];
   if (!f) return;
   go('ia', document.querySelectorAll('.nav button')[2]);
-  el('aiCaseTitle').textContent = `Caso · ${f.franquicia} / Cuenta ${f.cuenta}`;
-  el('aiValFranquicia').textContent = money(f.valorFranquicia);
-  el('aiValHost').textContent = money(f.valorHost);
-  el('caseDiff').textContent = money(f.diferencia);
+  preguntarAgente(`Analiza la cuenta ${f.cuenta} de ${f.franquicia} en la jornada ${fechaConciliacion}: `
+    + 'de qué se compone, por qué está en ese estado y, si hay diferencia, qué la podría explicar.');
 }
 
 function filterCruceRows() {
@@ -2621,118 +2619,6 @@ async function guardarCapturaVisa() {
   ultimaConciliacionVisa = await r.json();
   renderConciliacionVisa(`Captura guardada (${Object.keys(valores).join(', ')}).`);
   renderReporteUnificado();
-}
-
-// ---- Agente IA (storyboard de UX, ver aviso en la pantalla — no hay IA real conectada) ----
-function verIA(cta, diff) {
-  const navBtn = document.querySelectorAll('.nav button')[2];
-  go('ia', navBtn);
-  el('caseDiff').textContent = diff;
-  el('caseDiff').style.color = 'var(--red)';
-  const st = el('aiState');
-  st.className = 'tag warn';
-  st.textContent = 'Excepción';
-  el('aiResult').innerHTML =
-    '<b>Excepción no resuelta por reglas vigentes</b><p>Las reglas vigentes no pudieron cerrar automáticamente esta diferencia de ejemplo.</p>' +
-    '<button class="btn primary" onclick="runGovernedAI()">Analizar diferencia con IA (demo)</button>';
-  ['afterAI', 'confirmedCause', 'reprocessResult'].forEach((id) => {
-    const x = el(id);
-    x.style.display = 'none';
-    x.classList.remove('aiLocked');
-  });
-}
-
-function runGovernedAI() {
-  const state = el('aiState');
-  const box = el('aiResult');
-  state.className = 'tag info';
-  state.textContent = 'Analizando';
-  box.innerHTML = '<b>Analizando evidencia (demo)...</b><p>Cuenta, importe, fecha, referencia y movimientos relacionados.</p><div class="progress"><span id="govBar" style="width:8%"></span></div>';
-  let n = 8;
-  const t = setInterval(() => {
-    n += 16;
-    const b = el('govBar');
-    if (b) b.style.width = `${Math.min(n, 100)}%`;
-    if (n >= 100) {
-      clearInterval(t);
-      state.textContent = 'Propuesta IA';
-      box.innerHTML = '<b>Análisis completado (demo)</b><p>Se encontró una hipótesis de ejemplo con evidencia suficiente para revisión.</p>';
-      box.classList.add('aiLocked');
-      const p = el('afterAI');
-      p.style.display = 'block';
-      p.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, 120);
-}
-
-function confirmCause() {
-  el('afterAI').classList.add('aiLocked');
-  const state = el('aiState');
-  state.className = 'tag ok';
-  state.textContent = 'Causa confirmada';
-  const c = el('confirmedCause');
-  c.style.display = 'block';
-  toast('Causa confirmada (demo); los importes no cambiaron');
-  setTimeout(() => c.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
-}
-
-function discardCause() {
-  el('afterAI').classList.add('aiLocked');
-  const state = el('aiState');
-  state.className = 'tag warn';
-  state.textContent = 'Hipótesis descartada';
-  toast('Hipótesis descartada (demo); la excepción permanece abierta');
-}
-
-function automateAndReprocess() {
-  const btn = el('btnAutomatizar');
-  if (btn) { btn.disabled = true; btn.textContent = 'Aplicando regla y reejecutando...'; }
-  el('confirmedCause').classList.add('aiLocked');
-  const result = el('reprocessResult');
-  result.style.display = 'block';
-  result.innerHTML =
-    '<div class="title">Automatización en curso (demo) <span class="tag info">Procesando</span></div>' +
-    '<div class="aiAutoFlow"><div id="auto1" class="aiAutoStep">1<b>Proponer regla</b></div><div id="auto2" class="aiAutoStep">2<b>Aplicar regla</b></div><div id="auto3" class="aiAutoStep">3<b>Reejecutar caso</b></div></div>' +
-    '<div class="progress"><span id="autoBar" style="width:8%"></span></div>';
-  result.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  let n = 8;
-  const t = setInterval(() => {
-    n += 12;
-    const bar = el('autoBar');
-    if (bar) bar.style.width = `${Math.min(n, 100)}%`;
-    if (n >= 34) el('auto1')?.classList.add('done');
-    if (n >= 66) el('auto2')?.classList.add('done');
-    if (n >= 100) {
-      el('auto3')?.classList.add('done');
-      clearInterval(t);
-      const diff = el('caseDiff');
-      diff.textContent = '$0';
-      diff.style.color = 'var(--green)';
-      el('ruleVersion').textContent = 'Versión 19';
-      const st = el('aiState');
-      st.className = 'tag ok';
-      st.textContent = 'Conciliado';
-      result.innerHTML =
-        '<div class="title">Resultado del reproceso (demo) <span class="tag ok">Conciliado</span></div>' +
-        '<div class="aiAutoFlow"><div class="aiAutoStep done">1<b>Regla propuesta</b></div><div class="aiAutoStep done">2<b>Regla aplicada</b></div><div class="aiAutoStep done">3<b>Caso reejecutado</b></div></div>' +
-        '<div class="friendlyNote"><b>Reporte Maestro actualizado (simulado).</b> La regla quedó aplicada y el caso fue reejecutado sin pasos adicionales para el usuario.</div>';
-      toast('Regla aplicada y caso conciliado (demo)');
-    }
-  }, 110);
-}
-
-function openEmailDraft() {
-  drawerContent.innerHTML = `<h2>Borrador de correo (demo)</h2>
-    <div class="friendlyNote"><b>La IA genera el texto, pero no envía el correo ni accede al buzón del usuario.</b></div>
-    <div class="emailDraft">
-      <div class="subject"><b>Asunto:</b> Validación diferencia conciliación Redeban</div>
-      Buenos días,<br><br>
-      Durante el proceso de conciliación identificamos una diferencia de <b>${esc(el('caseDiff').textContent)}</b> asociada a la cuenta de ejemplo.<br><br>
-      El análisis encontró un posible movimiento posterior en Host. Agradecemos validar la información correspondiente.<br><br>
-      Gracias.
-    </div>
-    <div class="actionbar"><button class="btn" onclick="closeDrawer()">Cerrar</button></div>`;
-  openDrawer();
 }
 
 // Si el navegador restaura la página desde bfcache (ej. botón "atrás" tras
