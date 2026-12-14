@@ -167,6 +167,11 @@ td{padding:9px 8px;border-bottom:1px solid #edf0f2;white-space:nowrap}
 .pmdTable td.pmdProducto{min-width:270px;white-space:pre-wrap}
 .pmdTable td.num{white-space:nowrap}
 .pmdTable tr.pmdControl td{background:#f3f7fa;font-weight:700}
+.pmdTable td.pmdValidacion{min-width:210px;max-width:320px;color:var(--muted)}
+.pmdTable td,.pmdTable th{white-space:nowrap}
+.pmdTable td.pmdProducto,.pmdTable td.pmdValidacion{white-space:normal}
+.pmdArchivo{margin-top:16px}
+.pmdArchivo summary{cursor:pointer;font-weight:700;color:var(--core);font-size:11px;padding:8px 0}
 
 .toolbar{display:flex;gap:7px;margin-bottom:10px}
 .search,.select{border:1px solid var(--line);background:#fff;padding:8px;font-size:9px}

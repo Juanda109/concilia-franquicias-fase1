@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app.core.cuadre_redeban_estructura import SIN_CUENTA, construir_cuadre_redeban
+from app.core.cuadre_redeban_estructura import SIN_CUENTA, construir_cuadre_redeban, hoja_redeban_master
 from app.repositories.cobertura import leer_cobertura, quitar_incompletos
 
 _CATALOGOS = Path(__file__).resolve().parents[1] / "catalogos"
@@ -21,6 +21,14 @@ def _cargar_estructura() -> dict:
     if catalogo.get("version_catalogo") != "REDEBAN-ESTRUCTURA-V1":
         raise ValueError("Catalogo ESTRUCTURA Redeban sin version validada")
     return catalogo
+
+
+def _cargar_anotaciones() -> dict:
+    """Columnas descriptivas de la hoja REDEBAN MASTER; no intervienen en el calculo."""
+    anotaciones = json.loads((_CATALOGOS / "redeban_master_anotaciones.json").read_text(encoding="utf-8"))
+    if anotaciones.get("version") != "REDEBAN-MASTER-ANOTACIONES-V1":
+        raise ValueError("Anotaciones REDEBAN MASTER sin version validada")
+    return anotaciones
 
 
 def _cargar_inventario_host() -> list[dict]:
@@ -58,65 +66,67 @@ class CierreRedebanRepository:
     def __init__(self, conn):
         self.conn = conn
 
-    def ejecutar(self, id_jornada: int) -> dict | None:
-        from psycopg.rows import dict_row
-
+    def _jornada(self, id_jornada: int) -> dict | None:
         j = self.conn.execute(
             "SELECT ID_JORNADA AS id_jornada, FECHA_CONTABLE AS fecha_contable FROM CON_JORNADA WHERE ID_JORNADA=%s",
             (id_jornada,),
         ).fetchone()
-        if j is None:
+        return None if j is None else {"id_jornada": j[0], "fecha_contable": j[1]}
+
+    def _archivos(self, cur, id_jornada: int, tipos: list[str]) -> tuple[dict[str, list[int]], dict]:
+        cur.execute(_SQL_ARCHIVOS, (id_jornada, tipos))
+        archivos: dict[str, list[int]] = {}
+        for f in cur.fetchall():
+            archivos.setdefault(f["tipo"], []).append(f["id_archivo"])
+        # Una carga incompleta (filas != TOTAL_REGISTROS) no entra al cuadre.
+        cobertura = leer_cobertura(self.conn, archivos)
+        quitar_incompletos(archivos, cobertura)
+        return archivos, cobertura
+
+    @staticmethod
+    def _leer_pmd(cur, ids: list[int]) -> list[dict]:
+        if not ids:
+            return []
+        cur.execute(
+            """SELECT id_archivo, numero_linea, producto_servicio, nivel,
+                      (producto_servicio ILIKE 'TOTAL PRODUCTOS PMD%%') AS es_control,
+                      debito_cantidad, debito_valor, debito_comision_intercambio,
+                      debito_comision_admin, debito_neto,
+                      credito_cantidad, credito_valor, credito_comision_intercambio,
+                      credito_comision_admin, credito_neto, total
+               FROM CON_PMD_RESULTADO
+               WHERE id_archivo = ANY(%s)
+               ORDER BY numero_linea""",
+            (ids,),
+        )
+        return [
+            {
+                "id_archivo": f["id_archivo"],
+                "numero_linea": f["numero_linea"],
+                "PRODUCTO_SERVICIO": f["producto_servicio"],
+                "NIVEL": f["nivel"],
+                "ES_CONTROL": f["es_control"],
+                **{k.upper(): f[k] for k in (
+                    "debito_cantidad", "debito_valor", "debito_comision_intercambio", "debito_comision_admin",
+                    "debito_neto", "credito_cantidad", "credito_valor", "credito_comision_intercambio",
+                    "credito_comision_admin", "credito_neto", "total")},
+            }
+            for f in cur.fetchall()
+        ]
+
+    def ejecutar(self, id_jornada: int) -> dict | None:
+        from psycopg.rows import dict_row
+
+        jornada = self._jornada(id_jornada)
+        if jornada is None:
             return None
-        jornada = {"id_jornada": j[0], "fecha_contable": j[1]}
         estructura = _cargar_estructura()
         columnas = estructura["columnas"]
         cuentas = sorted({dict(zip(columnas, f))["cuenta"] for f in estructura["filas"]} - set(SIN_CUENTA))
 
         with self.conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(_SQL_ARCHIVOS, (id_jornada, ["PMD", "HA22", "HA26", "HA32"]))
-            archivos: dict[str, list[int]] = {}
-            for f in cur.fetchall():
-                archivos.setdefault(f["tipo"], []).append(f["id_archivo"])
-            # Una carga incompleta (filas != TOTAL_REGISTROS) no entra al cuadre.
-            cobertura = leer_cobertura(self.conn, archivos)
-            quitar_incompletos(archivos, cobertura)
-
-            pmd_filas: list[dict] = []
-            if archivos.get("PMD"):
-                cur.execute(
-                    """SELECT id_archivo, numero_linea, producto_servicio, nivel,
-                              (producto_servicio ILIKE 'TOTAL PRODUCTOS PMD%%') AS es_control,
-                              debito_cantidad, debito_valor, debito_comision_intercambio,
-                              debito_comision_admin, debito_neto,
-                              credito_cantidad, credito_valor, credito_comision_intercambio,
-                              credito_comision_admin, credito_neto, total
-                       FROM CON_PMD_RESULTADO
-                       WHERE id_archivo = ANY(%s)
-                       ORDER BY numero_linea""",
-                    (archivos["PMD"],),
-                )
-                pmd_filas = [
-                    {
-                        "id_archivo": f["id_archivo"],
-                        "numero_linea": f["numero_linea"],
-                        "PRODUCTO_SERVICIO": f["producto_servicio"],
-                        "NIVEL": f["nivel"],
-                        "ES_CONTROL": f["es_control"],
-                        "DEBITO_CANTIDAD": f["debito_cantidad"],
-                        "DEBITO_VALOR": f["debito_valor"],
-                        "DEBITO_COMISION_INTERCAMBIO": f["debito_comision_intercambio"],
-                        "DEBITO_COMISION_ADMIN": f["debito_comision_admin"],
-                        "DEBITO_NETO": f["debito_neto"],
-                        "CREDITO_CANTIDAD": f["credito_cantidad"],
-                        "CREDITO_VALOR": f["credito_valor"],
-                        "CREDITO_COMISION_INTERCAMBIO": f["credito_comision_intercambio"],
-                        "CREDITO_COMISION_ADMIN": f["credito_comision_admin"],
-                        "CREDITO_NETO": f["credito_neto"],
-                        "TOTAL": f["total"],
-                    }
-                    for f in cur.fetchall()
-                ]
-
+            archivos, cobertura = self._archivos(cur, id_jornada, ["PMD", "HA22", "HA26", "HA32"])
+            pmd_filas = self._leer_pmd(cur, archivos.get("PMD", []))
             ids_host = [i for t in ("HA22", "HA26", "HA32") for i in archivos.get(t, [])]
             host_filas: list[dict] = []
             if ids_host:
@@ -133,6 +143,21 @@ class CierreRedebanRepository:
         )
         resultado["cobertura"] = cobertura
         resultado["filas_pmd"] = filas_pmd_formato(pmd_filas)
+        return resultado
+
+    def hoja_master(self, id_jornada: int) -> dict | None:
+        """Hoja REDEBAN MASTER fila por fila (ver hoja_redeban_master)."""
+        from psycopg.rows import dict_row
+
+        jornada = self._jornada(id_jornada)
+        if jornada is None:
+            return None
+        with self.conn.cursor(row_factory=dict_row) as cur:
+            archivos, cobertura = self._archivos(cur, id_jornada, ["PMD"])
+            pmd_filas = self._leer_pmd(cur, archivos.get("PMD", []))
+        resultado = hoja_redeban_master(jornada=jornada, catalogo=_cargar_estructura(),
+                                        pmd_filas=pmd_filas, anotaciones=_cargar_anotaciones())
+        resultado["cobertura"] = cobertura
         return resultado
 
 

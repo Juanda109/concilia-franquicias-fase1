@@ -2163,49 +2163,213 @@ function renderPaginaPlantillaMaestra(cont) {
 }
 
 // ---- Vista "Mastercard · Formato PMD" ----
-// Filas del archivo PMD tal como vienen en su hoja, sin homologar a cuentas
-// ni certificar: el cuadre contra Host está en la vista resumida (Redeban).
+// Replica la hoja REDEBAN MASTER de "Soportes Carga Masiva": cada código de
+// operación PMD se asigna a una cuenta contable; Débito = VLOOKUP del lado
+// débito (Valor, Comisión intercambio o Comisión administrativa según el tipo
+// A/B/C), Crédito = el mismo valor del lado crédito × -1, Valor neto = D + C.
+// Las filas salen de /redeban-master (se pide al abrir la vista); el cuadre por
+// cuenta (Valor PMD vs Host) reutiliza el cierre Redeban ya cargado.
+const TIPO_OPERACION_PMD = {
+  A: 'A. Valor neto de la operación', B: 'B. Comisión de intercambio',
+  C: 'C. Comisión administrativa', OTRO: 'Cancelación partida Ban. Rep',
+};
+const ESTADO_FILA_MASTER = {
+  CALCULADO: ['', ''], SIN_MOVIMIENTO_PMD: ['Sin movimiento', 'info'],
+  NIVEL_DUPLICADO: ['Código duplicado en PMD', 'warn'], CAPTURA_MANUAL: ['Captura manual', 'warn'],
+};
 const COLUMNAS_PMD_MEDIDAS = [
   ['cantidad', 'Cantidad'], ['valor', 'Valor'], ['comision_intercambio', 'Comisión Intercambio'],
   ['comision_admin', 'Comisión Administrativa'], ['neto', 'Neto'],
 ];
+const MASTER_POR_PAGINA = 100;
 const cantidadPmd = (v) => (v != null ? Number(v).toLocaleString('es-CO') : '—');
+let hojaMaster = null;          // respuesta de /redeban-master
+let hojaMasterJornada = null;   // jornada de hojaMaster (o de la carga en curso)
+let hojaMasterError = null;
+const filtroMaster = { q: '', cuenta: '', tipo: '', soloMovimiento: true, pagina: 0 };
 
-function renderVistaMastercardPmd(cont) {
+function reiniciarHojaMaster() {
+  hojaMaster = null;
+  hojaMasterJornada = null;
+  hojaMasterError = null;
+  Object.assign(filtroMaster, { q: '', cuenta: '', tipo: '', soloMovimiento: true, pagina: 0 });
+}
+
+async function cargarHojaMaster() {
+  const jornada = idJornadaConciliacion;
+  hojaMasterJornada = jornada;
+  hojaMaster = null;
+  hojaMasterError = null;
+  try {
+    const r = await apiFetch(`${API}/jornadas/${jornada}/redeban-master`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    if (hojaMasterJornada !== jornada) return; // cambió la fecha mientras tanto
+    hojaMaster = d;
+  } catch (e) {
+    if (hojaMasterJornada !== jornada) return;
+    hojaMasterError = e.message || String(e);
+  }
+  if (vistaResultado === 'mastercard') renderVistaMastercardPmd(el('reconVistaMastercard'));
+}
+
+function filaMasterConMovimiento(f) {
+  if (f.estado !== 'CALCULADO' && f.estado !== 'SIN_MOVIMIENTO_PMD') return true; // manual o incompleta
+  return [f.debito, f.credito].some((v) => v != null && Number(v) !== 0);
+}
+
+function filasMasterFiltradas() {
+  const q = filtroMaster.q.toLowerCase().trim();
+  return (hojaMaster?.filas || []).filter((f) => (!filtroMaster.soloMovimiento || filaMasterConMovimiento(f))
+    && (!filtroMaster.cuenta || f.cuenta === filtroMaster.cuenta)
+    && (!filtroMaster.tipo || f.tipo === filtroMaster.tipo)
+    && (!q || [f.cuenta, f.codigo_pmd, f.nombre_operacion, f.validacion, f.dispositivo]
+      .some((x) => String(x || '').toLowerCase().includes(q))));
+}
+
+function celdaHostMaster(h) {
+  if (!h || h.estado === 'INSUMO_FALTANTE') return '<td class="num muted">—</td>';
+  // La diferencia solo cuenta en las fuentes que se consultan para la cuenta.
+  const dif = h.obligatoria && h.diferencia != null && Number(h.diferencia) !== 0
+    ? `<br><small class="muted">dif. ${money(h.diferencia)}</small>` : '';
+  return `<td class="num" title="${esc(h.estado)}">${h.obligatoria ? '* ' : ''}${money(h.neto)}${dif}</td>`;
+}
+
+function cuadreCuentasMasterHtml() {
+  const cuentas = (ultimoCierreRedeban?.cuentas || []).filter((c) => c.neto_pmd == null || Number(c.neto_pmd) !== 0
+    || FUENTES_HOST.some((tx) => c.host?.[tx]?.neto != null && Number(c.host[tx].neto) !== 0));
+  if (!cuentas.length) return '<div class="emptyDetail">Sin cuentas con valor PMD ni movimientos Host.</div>';
+  const filas = cuentas.map((c) => `<tr>
+      <td><a href="#" onclick="filtrarHojaMasterCuenta('${esc(c.cuenta)}');return false">${esc(c.cuenta)}</a></td>
+      <td class="num">${money(c.debito)}</td><td class="num">${money(c.credito)}</td><td class="num"><b>${money(c.neto_pmd)}</b></td>
+      ${FUENTES_HOST.map((tx) => celdaHostMaster(c.host?.[tx])).join('')}
+      <td>${tagRedeban(c.estado)}</td></tr>`).join('');
+  return `<div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead><tr>
+      <th>Cuenta</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Valor PMD</th>
+      ${FUENTES_HOST.map((tx) => `<th class="num">${tx} neto</th>`).join('')}<th>Estado</th>
+    </tr></thead><tbody>${filas}</tbody></table></div></div>
+    <p class="filterHint">Valor PMD = SUMIF de la columna Valor neto por cuenta, como el bloque "CUADRE CTA" de la hoja. Host: neto (debe − haber) de cada fuente, sin sumarlas entre sí; * fuente que se consulta para la cuenta; dif. = Valor PMD − neto Host. Clic en la cuenta para ver sus filas.</p>`;
+}
+
+function filtrarHojaMasterCuenta(cuenta) {
+  Object.assign(filtroMaster, { cuenta, pagina: 0 });
+  const sel = el('mcCuenta');
+  if (sel) sel.value = cuenta;
+  renderHojaMasterTabla();
+  el('mcHoja')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cambiarFiltroMaster(campo, valor) {
+  filtroMaster[campo] = valor;
+  filtroMaster.pagina = 0;
+  renderHojaMasterTabla();
+}
+
+function paginaHojaMaster(delta) {
+  filtroMaster.pagina += delta;
+  renderHojaMasterTabla();
+}
+
+function renderHojaMasterTabla() {
+  const cont = el('mcHojaTabla');
   if (!cont) return;
-  const d = ultimoCierreRedeban;
-  if (!d) {
-    cont.innerHTML = '<div class="emptyDetail">No se pudo consultar el archivo PMD de esta jornada.</div>';
-    return;
-  }
-  const filas = Array.isArray(d.filas_pmd) ? d.filas_pmd : [];
-  if (d.estado === 'INSUMO_PMD_FALTANTE' || !filas.length) {
-    cont.innerHTML = '<div class="explain"><b>Sin archivo PMD procesado.</b> Carga el insumo PMD de esta jornada en Insumos para ver el formato PMD.</div>';
-    return;
-  }
-  const control = filas.filter((f) => f.info === 'CONTROL').length;
+  const filas = filasMasterFiltradas();
+  const paginas = Math.max(1, Math.ceil(filas.length / MASTER_POR_PAGINA));
+  filtroMaster.pagina = Math.min(Math.max(0, filtroMaster.pagina), paginas - 1);
+  const ini = filtroMaster.pagina * MASTER_POR_PAGINA;
+  const cuerpo = filas.slice(ini, ini + MASTER_POR_PAGINA).map((f) => {
+    const [estado, clase] = ESTADO_FILA_MASTER[f.estado] || [f.estado, 'warn'];
+    return `<tr${f.estado === 'CAPTURA_MANUAL' ? ' class="pmdControl"' : ''}>
+      <td>${esc(f.cuenta || '—')}</td><td>${esc(f.centro || '')}</td>
+      <td>${esc(TIPO_OPERACION_PMD[f.tipo] || f.tipo)}</td><td>${esc(f.codigo_pmd || '')}</td>
+      <td class="pmdProducto">${esc(f.nombre_operacion || '')}</td>
+      <td class="num">${money(f.debito)}</td><td class="num">${money(f.credito)}</td><td class="num"><b>${money(f.neto)}</b></td>
+      <td class="num">${cantidadPmd(f.cantidad_debito)}</td><td class="num">${cantidadPmd(f.cantidad_credito)}</td>
+      <td>${estado ? `<span class="tag ${clase}">${esc(estado)}</span>` : ''}${f.tipo_inconsistente ? ' <span class="tag warn" title="El tipo de la fila no coincide con las columnas que trae la fórmula del Excel">Tipo inconsistente</span>' : ''}</td>
+      <td>${esc(f.nivel_1 || '')}</td><td>${esc(f.nivel_2 || '')}</td><td>${esc(f.movimiento || '')}</td>
+      <td>${esc(f.emisor_adquirente || '')}</td><td class="pmdValidacion">${esc(f.validacion || '')}</td>
+      <td>${esc(f.reporte || '')}</td><td>${esc(f.grupo_movimiento || '')}</td><td>${esc(f.dispositivo || '')}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="19" class="muted">Ninguna fila cumple los filtros.</td></tr>';
+  cont.innerHTML = `
+    <div class="card" style="padding:0"><div class="tableScroll pmdScroll"><table class="reconTable pmdTable"><thead><tr>
+      <th>Cuenta contable</th><th>Centro de costos</th><th>Tipo operación</th><th>Cód. operación</th><th>Nombre operación</th>
+      <th class="num">Débito</th><th class="num">Crédito</th><th class="num">Valor neto</th><th class="num">Cant. trx DB</th><th class="num">Cant. trx CR</th>
+      <th>Estado</th><th>Nivel 1</th><th>Nivel 2</th><th>Mov. nal / internal</th><th>Emisor / adquirente</th>
+      <th>Validación</th><th>Reporte actual comp</th><th>Movimiento</th><th>Dispositivo</th>
+    </tr></thead><tbody>${cuerpo}</tbody></table></div></div>
+    <div class="detailPager"><span class="pagerInfo">${filas.length ? `Filas ${ini + 1}–${Math.min(ini + MASTER_POR_PAGINA, filas.length)} de ${filas.length}` : 'Sin filas'}</span>
+      <span><button type="button" class="btn" ${filtroMaster.pagina === 0 ? 'disabled' : ''} onclick="paginaHojaMaster(-1)">Anterior</button>
+      <button type="button" class="btn" ${filtroMaster.pagina >= paginas - 1 ? 'disabled' : ''} onclick="paginaHojaMaster(1)">Siguiente</button></span></div>`;
+}
+
+function archivoPmdHtml(filasPmd) {
+  if (!filasPmd.length) return '';
   const celdas = (f, lado) => COLUMNAS_PMD_MEDIDAS.map(([k]) => {
     const v = f[`${lado}_${k}`];
     return `<td class="num">${k === 'cantidad' ? cantidadPmd(v) : money(v)}</td>`;
   }).join('');
-  const cuerpo = filas.map((f) => `<tr${f.info === 'CONTROL' ? ' class="pmdControl"' : ''}>
+  const cuerpo = filasPmd.map((f) => `<tr${f.info === 'CONTROL' ? ' class="pmdControl"' : ''}>
       <td class="pmdProducto">${esc(f.producto_servicio || '—')}</td><td>${esc(f.nivel || '—')}</td>
       ${celdas(f, 'debito')}${celdas(f, 'credito')}
       <td class="num">${money(f.total)}</td><td>${f.info ? `<span class="tag info">${esc(f.info)}</span>` : ''}</td>
     </tr>`).join('');
   const medidas = COLUMNAS_PMD_MEDIDAS.map(([, t]) => `<th class="num">${t}</th>`).join('');
-  cont.innerHTML = `
-    <h3 class="section">Mastercard · Formato PMD</h3>
-    <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Medidas por producto y nivel, con la estructura de la hoja PMD.</p>
-    <div class="flow summaryFlow">
-      <div class="fc"><small>FILAS PMD</small><b>${filas.length}</b></div>
-      <div class="fc"><small>FILAS DE CONTROL</small><b>${control}</b></div>
-    </div>
-    <p class="friendlyNote">Valores tal como vienen en el archivo PMD, sin homologar a cuentas contables ni certificar. —: campo vacío en el archivo (no es cero). Las filas <b>CONTROL</b> son los totales del propio archivo. El cuadre de estas operaciones contra Host está en la <b>Vista resumida</b> (franquicia Redeban).</p>
+  return `<details class="section pmdArchivo"><summary>Archivo PMD de la jornada (hoja PMD, fuente de los VLOOKUP) · ${filasPmd.length} filas</summary>
     <div class="card" style="padding:0"><div class="tableScroll pmdScroll"><table class="reconTable pmdTable"><thead>
       <tr><th rowspan="2">Producto / Servicio</th><th rowspan="2">Nivel</th><th colspan="5" class="pmdGrupo">DÉBITO</th><th colspan="5" class="pmdGrupo">CRÉDITO</th><th rowspan="2" class="num">Total</th><th rowspan="2">INFO</th></tr>
       <tr>${medidas}${medidas}</tr>
-    </thead><tbody>${cuerpo}</tbody></table></div></div>`;
+    </thead><tbody>${cuerpo}</tbody></table></div></div></details>`;
+}
+
+function renderVistaMastercardPmd(cont) {
+  if (!cont) return;
+  if (hojaMasterJornada !== idJornadaConciliacion) {
+    cont.innerHTML = '<div class="emptyDetail">Calculando hoja REDEBAN MASTER…</div>';
+    void cargarHojaMaster();
+    return;
+  }
+  if (hojaMasterError) {
+    cont.innerHTML = `<div class="emptyDetail">No se pudo calcular la hoja REDEBAN MASTER: ${esc(hojaMasterError)}</div>`;
+    return;
+  }
+  if (!hojaMaster) {
+    cont.innerHTML = '<div class="emptyDetail">Calculando hoja REDEBAN MASTER…</div>';
+    return;
+  }
+  const d = hojaMaster;
+  if (d.estado === 'INSUMO_PMD_FALTANTE') {
+    cont.innerHTML = '<div class="explain"><b>Sin archivo PMD procesado.</b> Carga el insumo PMD de esta jornada en Insumos para ver el formato PMD.</div>';
+    return;
+  }
+  const t = d.totales || {};
+  const cuentasHoja = [...new Set(d.filas.map((f) => f.cuenta).filter((c) => c && c !== 'N/A' && c !== 'None'))].sort();
+  cont.innerHTML = `
+    <h3 class="section">Mastercard · Formato PMD</h3>
+    <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Hoja ${esc(d.anotaciones?.hoja || 'REDEBAN MASTER')} de ${esc(d.anotaciones?.archivo || '—')} · Homologación ${esc(d.catalogo?.version || '')}</p>
+    <div class="flow summaryFlow">
+      <div class="fc"><small>TOTAL DÉBITO</small><b>${money(t.debito)}</b></div>
+      <div class="fc"><small>TOTAL CRÉDITO</small><b>${money(t.credito)}</b></div>
+      <div class="fc"><small>VALOR NETO (SUMA P)</small><b>${money(t.neto)}</b></div>
+      <div class="fc"><small>FILAS CON MOVIMIENTO</small><b>${Number(t.con_movimiento || 0)} de ${Number(t.filas || 0)}</b></div>
+    </div>
+    <p class="friendlyNote">Misma lógica de la hoja <b>REDEBAN MASTER</b>: cada código de operación PMD tiene su cuenta contable y centro de costos. <b>Débito</b> = valor del lado débito del PMD para ese código (Valor si es tipo A, Comisión intercambio si es B, Comisión administrativa si es C); <b>Crédito</b> = el mismo valor del lado crédito × −1; <b>Valor neto</b> = Débito + Crédito. Un código que no viene en el PMD cuenta 0, como el IFERROR del Excel. Las filas de <b>captura manual</b> (G.M.F, pago compensación Redeban, etc.) se digitan en el Excel y aquí quedan sin valor.${Number(t.incompletas) ? ` <b>${Number(t.incompletas)} filas sin cifra</b> (código duplicado en el PMD): los totales no se calculan.` : ''}</p>
+    <h3 class="section">Cuadre por cuenta</h3>
+    ${cuadreCuentasMasterHtml()}
+    <h3 class="section" id="mcHoja">Hoja REDEBAN MASTER</h3>
+    <div class="toolbar">
+      <input id="mcBuscar" class="search" placeholder="Buscar cuenta, código, operación, validación…" aria-label="Buscar en la hoja" value="${esc(filtroMaster.q)}" oninput="cambiarFiltroMaster('q', this.value)">
+      <select id="mcCuenta" class="select" aria-label="Filtrar por cuenta" onchange="cambiarFiltroMaster('cuenta', this.value)">
+        <option value="">Todas las cuentas</option>${cuentasHoja.map((c) => `<option value="${esc(c)}"${c === filtroMaster.cuenta ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>
+      <select class="select" aria-label="Filtrar por tipo de operación" onchange="cambiarFiltroMaster('tipo', this.value)">
+        <option value="">Todos los tipos</option>${Object.entries(TIPO_OPERACION_PMD).map(([k, v]) => `<option value="${k}"${k === filtroMaster.tipo ? ' selected' : ''}>${esc(v)}</option>`).join('')}
+      </select>
+      <label class="select" style="display:flex;align-items:center;gap:6px"><input type="checkbox" ${filtroMaster.soloMovimiento ? 'checked' : ''} onchange="cambiarFiltroMaster('soloMovimiento', this.checked)"> Solo con movimiento</label>
+    </div>
+    <div id="mcHojaTabla"></div>
+    ${archivoPmdHtml(Array.isArray(ultimoCierreRedeban?.filas_pmd) ? ultimoCierreRedeban.filas_pmd : [])}`;
+  renderHojaMasterTabla();
 }
 
 // ---- Conciliación Redeban: cuadre con la hoja ESTRUCTURA (ver cierre-redeban) ----
@@ -2287,6 +2451,7 @@ async function cargarCierreRedeban() {
   const cont = el('cierreRedebanContent');
   if (!cont) return;
   ultimoCierreRedeban = null;
+  reiniciarHojaMaster();
   if (!idJornadaConciliacion) {
     cont.innerHTML = '<div class="emptyDetail">Selecciona una fecha contable para ver el cuadre Redeban de esta jornada.</div>';
     return;

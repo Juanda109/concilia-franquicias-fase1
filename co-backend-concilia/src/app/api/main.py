@@ -155,6 +155,16 @@ def cierre_redeban(id_jornada:int):
         if resultado is None: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
         return resultado
 
+@app.get('/api/v1/jornadas/{id_jornada}/redeban-master')
+def redeban_master(id_jornada:int):
+    """Hoja REDEBAN MASTER (Soportes Carga Masiva) fila por fila: cada codigo PMD
+    con su cuenta, debito, credito (*-1), neto y cantidades - misma homologacion
+    que cierre-redeban. Vista "Mastercard - Formato PMD"."""
+    with connection() as c:
+        resultado=CierreRedebanRepository(c).hoja_master(id_jornada)
+        if resultado is None: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
+        return resultado
+
 @app.get('/api/v1/jornadas/{id_jornada}/conciliacion-visa')
 def conciliacion_visa(id_jornada:int):
     """Liquidacion VISA de la Plantilla Maestra (fila 5 y filas 161-181) con
