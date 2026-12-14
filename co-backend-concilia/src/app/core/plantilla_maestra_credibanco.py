@@ -452,7 +452,7 @@ def _pivotes_canje(canje: Sequence[Mapping]) -> tuple[_Pivote, _Pivote, _Pivote,
 
 
 def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
-                           l8: Mapping[str, Any] | None) -> tuple[dict, dict]:
+                           l8: Mapping[str, Any] | None, cmi_ha22: Decimal | None = None) -> tuple[dict, dict]:
     if canje is None:
         def vl(_columna: int, _concepto: str) -> Celda:
             return _faltante("CAET_CANT")
@@ -494,7 +494,13 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
     g61 = c2("017-CANJE RECIBIDO TC REVERSION AVANCES 22")
     f62 = c2("017-CANJE RECIBIDO TC REVERSION PAGOS 24")
     f84 = c3("017-CANJE RECIBIDO TARJETA DEBITO REGALO")
-    f90 = FIJO_CERO
+    # F90 CMI: haber del HA22, cuenta 299095839, clave CLACON "CMI". Verificado
+    # con el cuadre real del 10-12-2026: F90 = 467.400 y F92 = VLOOKUP - F90
+    # = 11.560.249 exacto. None = HA22 no procesado.
+    if cmi_ha22 is None:
+        f90 = _faltante("HA22")
+    else:
+        f90 = (cmi_ha22, CALCULADO if cmi_ha22 else "SIN_MOVIMIENTO_HOST_SUMIFS_CERO")
     f95 = carta_cargo["financiacion"]
     g95 = _op(lambda v: v if v < 0 else CERO, f95)
     g96 = _op(lambda v: -v, g95)
@@ -568,7 +574,9 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
         _fila(89, "411514005", "017-TII RECIBIDA EMISOR VISA OP REVER VENTAS",
               debito=_si_na_vacio(tii_("017-TII RECIBIDA EMISOR VISA OP REVER VENTAS")), fuente=t,
               formula='=IF(ISNA(VLOOKUP(C89,TOTALES!E:G,3,0)),"",VLOOKUP(C89,TOTALES!E:G,3,0))'),
-        _fila(90, "299095839", "017-COMISIONES NO EXITOSAS TD Y TC (CMI)", debito=f90, fuente="FIJO", formula="0"),
+        _fila(90, "299095839", "017-COMISIONES NO EXITOSAS TD Y TC (CMI)", debito=f90, fuente="HA22",
+              formula='SUM(HA22 haber) cuenta 299095839, CLACON "CMI"',
+              nota="En la plantilla original es captura manual; verificado con el cuadre del 10-12-2026."),
         _fila(92, "299095843", "017-COMISIONES NO EXITOSAS TD Y TC IMPUTABLES BANCO",
               debito=_op(restar, c2("017-COMISIONES NO EXITOSAS TD Y TC IMPUTABLES BANCO"), f90), fuente=t,
               formula="=IF(ISNA(VLOOKUP(C92,TOTALES!A:B,2,0)),0,VLOOKUP(C92,TOTALES!A:B,2,0)-F90)"),
@@ -740,10 +748,11 @@ def _valor(celda: Celda) -> str | None:
 
 def construir_plantilla_maestra(*, carta: Sequence[Mapping] | None, canje: Sequence[Mapping] | None,
                                 depo: Sequence[Mapping] | None, movimientos_host: Sequence[Mapping] | None,
-                                l8: Mapping[str, Any] | None = None) -> dict:
+                                l8: Mapping[str, Any] | None = None,
+                                cmi_ha22: Decimal | None = None) -> dict:
     """Cada fuente en None significa insumo no procesado para la jornada."""
     manual, electronico, carta_cargo = _bloques_carta(carta)
-    recibido, controles_recibido = _bloque_canje_recibido(canje, carta_cargo, l8)
+    recibido, controles_recibido = _bloque_canje_recibido(canje, carta_cargo, l8, cmi_ha22)
     depositos, contabilidad = _bloque_depositos(depo, movimientos_host)
     bloques = [manual, electronico, recibido, depositos]
 

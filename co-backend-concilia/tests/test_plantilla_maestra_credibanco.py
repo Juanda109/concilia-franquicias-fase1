@@ -289,3 +289,18 @@ def test_h40_solo_devuelve_creditos_de_las_filas_38_a_41():
     r = plantilla(carta=carta, canje=[], l8={"l8": "1"})
     # F42 = 1000; G42 = 200 + 4979354 (filas 38-41); H40 = 1000 - 200
     assert r["controles"]["J40_VALIDACION_CANJE_ENVIADO"]["h40"] == "800"
+
+
+def test_cmi_sale_del_ha22_y_se_resta_de_imputables_banco():
+    # Cuadre real del 10-12-2026: F90 = 467.400 (HA22 299095839 CMI) y
+    # F92 = 12.027.649 - 467.400 = 11.560.249.
+    from decimal import Decimal
+    canje = [dict(cuenta="017-COMISIONES NO EXITOSAS TD Y TC IMPUTABLES BANCO", total_intercambio="12027649",
+                  total_valor="12027649", nulos_interc=0, nulos_total=0)]
+    r = plantilla(canje=canje, cmi_ha22=Decimal("467400"))
+    assert fila(r, "TOTAL_CANJE_RECIBIDO", 90)["debito"] == "467400"
+    assert fila(r, "TOTAL_CANJE_RECIBIDO", 92)["debito"] == "11560249"
+    sin_ha22 = plantilla(canje=canje)
+    assert fila(sin_ha22, "TOTAL_CANJE_RECIBIDO", 90)["estado"] == "INSUMO_HA22_FALTANTE"
+    sin_cmi = plantilla(canje=canje, cmi_ha22=Decimal("0"))
+    assert fila(sin_cmi, "TOTAL_CANJE_RECIBIDO", 92)["debito"] == "12027649"

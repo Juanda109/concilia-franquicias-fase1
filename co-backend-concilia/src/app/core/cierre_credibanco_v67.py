@@ -20,6 +20,10 @@ from app.core.rechazos_batch import calcular_g65, control_pmrd8000, controlar_co
 
 TIPOS = ("CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "HA22", "HA26", "HA32")
 FUENTES_HOST = frozenset(("HA22", "HA26", "HA32"))
+# COD_ERROR del CAET (posiciones 198-199): "T" y "S" son indicadores, no
+# rechazos; el cuadre real del 10-12-2026 los suma (L8 = 9.881.596 exacto).
+CODIGOS_SIN_ERROR_CANJE = frozenset(("00", "T", "S"))
+
 COMISIONES_L3 = frozenset((
     "017-COMISIONES EXIT. TARJETA DEBITO ONLINE",
     "017-CJE REC VISA NAL VR COM EXIT TC BATC",
@@ -99,7 +103,7 @@ def calcular_l3_canje(filas: Sequence[Mapping[str, Any]], archivos_validos: set[
         tx = _texto(f.get("tx"))
         if tx.casefold() == "totales" or (tx.isdigit() and int(tx) % 2):
             return _resumen_estado("CONTROL_INCLUIDO_EN_COMISIONES", valor=None)
-        if _texto(f.get("cod_error")) != "00":
+        if _texto(f.get("cod_error")) not in CODIGOS_SIN_ERROR_CANJE:
             return _resumen_estado("COD_ERROR_NO_HOMOLOGADO", valor=None)
         if _entero(f.get("cantidad", 0), "cantidad") <= 0:
             raise ValueError("Cantidad de comisiones invalida")
@@ -509,7 +513,8 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     reglas_cruce: Sequence[Mapping[str, Any]] = (),
     cobertura: Sequence[Mapping[str, Any]] | None = None,
     incidencias_pmpd1322: Sequence[Mapping[str, Any]] | None = None, id_pmpd1322: int | None = None,
-    pmrd8000: Sequence[Mapping[str, Any]] | None = None, id_pmrd8000: int | None = None) -> dict:
+    pmrd8000: Sequence[Mapping[str, Any]] | None = None, id_pmrd8000: int | None = None,
+    cmi_ha22: Any = None) -> dict:
     """Resultado puro independiente de Excel, base de datos e interfaz.
 
     cobertura: filas persistidas vs TOTAL_REGISTROS por archivo; un insumo con
@@ -628,16 +633,18 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
                         "detalle": "Parser F1 no aplica la condicion 4 de DEPO-F1-001: la especificacion no define como derivar CLASIFICACION_AMEX"})
     pendientes.append({"codigo": "CARTA_SECCIONES_PILOTO_PENDIENTES",
                         "detalle": "Verificar extraccion KAI160/BY483/BY485 observada en reunion 2026-11-03"})
-    if any(_texto(f.get("cod_error")) not in ("", "00") for f in canje_ok):
+    if any(_texto(f.get("cod_error")) not in CODIGOS_SIN_ERROR_CANJE | {""} for f in canje_ok):
         pendientes.append({"codigo": "CANJE_COD_ERROR_NO_HOMOLOGADO",
-                            "detalle": "No convertir codigo S u otros a 00 de manera automatica"})
+                            "detalle": "COD_ERROR distinto de 00/T/S: no se homologa de manera automatica"})
     plantilla = construir_plantilla_maestra(
         carta=filas_carta if id_carta else None,
         canje=canje_ok if l3["estado"] not in ("FALTAN_CAET_CANT_PROCESADOS", "CANJE_ORIGEN_INCONSISTENTE",
                                                "CANJE_CARGA_INCOMPLETA") else None,
         depo=depo_ok if ids_depo else None,
         movimientos_host=movimientos_host if "HA22" in validos_por_tipo else None,
-        l8=l8)
+        l8=l8,
+        cmi_ha22=(decimal_exacto(cmi_ha22, "cmi_ha22", admite_nulo=False) if cmi_ha22 is not None else Decimal(0))
+                 if "HA22" in validos_por_tipo else None)
     for tipo in incompletos & set(TIPOS):
         marcar_carga_incompleta(plantilla, tipo)
     plantilla["cobertura"] = control_cobertura
@@ -754,7 +761,7 @@ def evaluar_reglas_cruce(reglas: Sequence[Mapping[str, Any]], *,
                     salidas.append({**base,"estado":"FILTRO_TX_NO_APROBADO"});continue
                 ff=[x for x in canje if x.get("id_archivo")==ids_validos[insumo] and
                     _texto(x.get("cuenta") if campo!="total_comision" else x.get("cuentas_comisiones"))==_texto(r.get("concepto")) and
-                    _texto(x.get("tx"))==tx and _texto(x.get("cod_error"))=="00"]
+                    _texto(x.get("tx"))==tx and _texto(x.get("cod_error")) in CODIGOS_SIN_ERROR_CANJE]
                 nulidad={"total_valor":"nulos_total","total_intercambio":"nulos_interc",
                          "total_comision":"nulos_comision"}[campo]
             elif insumo=="DEPO":

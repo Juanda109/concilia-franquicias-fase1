@@ -110,8 +110,13 @@ def test_l3_suma_solo_dos_conceptos_y_no_total():
     assert r['valor']=='150' and r['grupos']==2 and set(r['archivos'])=={2,3}
 
 
-def test_l3_no_homologa_codigo_error_s():
-    assert calcular_l3_canje([canje('100',cod_error='S')],{2})['valor'] is None
+def test_l3_no_homologa_codigo_error_desconocido():
+    assert calcular_l3_canje([canje('100',cod_error='05')],{2})['valor'] is None
+
+
+def test_l3_acepta_indicadores_t_y_s():
+    r=calcular_l3_canje([canje('100',cod_error='T'),canje('50',cod_error='S',id_archivo=3)],{2,3})
+    assert r['valor']=='150'
 
 
 def test_l3_no_suma_lineas_control():

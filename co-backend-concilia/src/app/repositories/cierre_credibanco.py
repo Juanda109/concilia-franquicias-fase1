@@ -98,6 +98,16 @@ class CierreCredibancoRepository:
             h_ids = [ids[t] for t in ("HA22", "HA26", "HA32") if t in ids]
 
             canje, depo, carta, host, evidencia_l6 = [], [], [], [], []
+            cmi_ha22 = None
+
+            if "HA22" in ids:
+                # F90 de la plantilla: haber de la cuenta 299095839 con clave CMI.
+                cur.execute(
+                    """SELECT COALESCE(SUM(haber), 0) AS cmi FROM CON_HA22_RESULTADO
+                       WHERE id_archivo = %(id)s AND TRIM(nucta) = '299095839' AND TRIM(clacon) = 'CMI'""",
+                    {"id": ids["HA22"]},
+                )
+                cmi_ha22 = cur.fetchone()["cmi"]
 
             if c_ids:
                 cur.execute(
@@ -239,4 +249,5 @@ class CierreCredibancoRepository:
             id_pmpd1322=batch["PMPD1322"]["id_archivo"] if "PMPD1322" in batch else None,
             pmrd8000=pmrd8000,
             id_pmrd8000=batch["PMRD8000"]["id_archivo"] if "PMRD8000" in batch else None,
+            cmi_ha22=cmi_ha22,
         )
