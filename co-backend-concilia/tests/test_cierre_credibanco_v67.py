@@ -594,7 +594,7 @@ def test_regla_302_compara_i57_de_la_plantilla_contra_ha32():
                     total_intercambio=Decimal(interc),total_comision=None,nulos_total=0,nulos_interc=0,nulos_comision=1)
     canjes=[fila_canje('017-CANJE RECIBIDO TARJETA CREDITO','1000','1010'),
             fila_canje('017-CANJE RECIBIDO TARJETA CREDITO PAGOS','300','305'),
-            fila_canje('017-ORIGINAL REEMBOLSOS CREDITO','40','50')]
+            fila_canje('017-ORIGINAL REEMBOLSOS CREDITO','50','60')]  # G60 = VL INTERC
     hosts=[dict(id_archivo=7,tx_host='HA32',cuenta='299095302',centro='0017',concepto=None,
                 fecha_contable='2026-10-23',cantidad=1,incompletos=0,debe=Decimal('700'),haber=Decimal('50'))]
     r=construir_cierre(jornada={'id_jornada':2590,'fecha_contable':'2026-10-23'},archivos=metadata(),

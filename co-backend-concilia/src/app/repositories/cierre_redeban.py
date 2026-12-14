@@ -18,7 +18,7 @@ _CATALOGOS = Path(__file__).resolve().parents[1] / "catalogos"
 
 def _cargar_estructura() -> dict:
     catalogo = json.loads((_CATALOGOS / "estructura_redeban.json").read_text(encoding="utf-8"))
-    if catalogo.get("version_catalogo") != "REDEBAN-ESTRUCTURA-V1":
+    if catalogo.get("version_catalogo") != "REDEBAN-ESTRUCTURA-V2":
         raise ValueError("Catalogo ESTRUCTURA Redeban sin version validada")
     return catalogo
 

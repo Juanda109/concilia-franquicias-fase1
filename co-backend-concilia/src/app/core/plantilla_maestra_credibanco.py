@@ -17,7 +17,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
-from app.core.clasificacion_depo_integral import clasificar as clasificar_depo
+from app.core.clasificacion_depo_integral import OFICINAS_INTERNACIONALES, clasificar as clasificar_depo
 
 CERO = Decimal(0)
 # Control de carro ASA en la linea TOTALES de la Carta (" ", "0", "1"): los SUMIF
@@ -29,6 +29,7 @@ TII_ASC = "017-ASC -CANJE ENVI. ADQUIRENTE- BINES NAL T. I.-MP TII NAL"
 TII_AMEX_INT = "017-TII AMEX INTERNACIONAL"
 CUENTA_DEPO_NAL = "196095001838"
 CUENTA_DEPO_INT = "196095001839"
+TIPOS_TII = ("02", "06", "26")
 
 CALCULADO = "CALCULADO"
 _RE_CC = re.compile(r"\[CC=(.)\]")
@@ -76,9 +77,7 @@ FILAS_MANUALES = {
         (47, "419595025", "017- VR. FINANCIACION POR CANJE ENVIADO"),
         (48, "519095145", "017- DIF TASA DE CAMBIO RED (EXTRACOM)"),
         (49, "511595034", "017- UTILIZACION BINES COBRO VISA INTERN"),
-        (51, "411514023", "017-CARGO STANDARD RATE AJUSTE AMEX"),
         (53, "519030011", "017- VR RED, PROCESO CANJE INTERNACIONAL"),
-        (54, "196095001839", "DCC ORIGINAL SALE"),
     ),
     "TOTAL_CANJE_RECIBIDO": (
         (63, "299095302", "CANJE RECIBIDO TAR"),
@@ -226,8 +225,8 @@ def _bloque(codigo: str, titulo: str, fila_subtotal: int, filas: list[dict]) -> 
     debito = sum((Decimal(f["debito"]) for f in filas if f["debito"] is not None), CERO)
     credito = sum((Decimal(f["credito"]) for f in filas if f["credito"] is not None), CERO)
     sin_valor = [f["fila"] for f in filas if f["sin_valor"]]
-    calculadas = {f["fila"] for f in filas}
-    manuales = [{"fila": n, "cuenta": c, "concepto": t} for n, c, t in FILAS_MANUALES[codigo] if n not in calculadas]
+    calculadas = {(f["fila"], f["cuenta"]) for f in filas}
+    manuales = [{"fila": n, "cuenta": c, "concepto": t} for n, c, t in FILAS_MANUALES[codigo] if (n, c) not in calculadas]
     return {
         "codigo": codigo, "titulo": titulo, "fila_subtotal": fila_subtotal,
         "filas": filas, "filas_captura_manual": manuales,
@@ -279,33 +278,39 @@ def _signo_carta(carta, prefijo: str, *, invertir: bool) -> tuple[Celda, Celda]:
 
 
 # ------------------------------------------------ Carta: hoja CAI 160 A
-# Notas de la columna H del cuadre real ("Se extrae de la carta de
-# compensacion hoja CAI160"): el valor es la suma del VALOR TOTAL consolidado
-# del codigo de transaccion en todos los BIN. Positivo = debito, negativo =
-# credito (asi quedan pagos/reembolsos en F y devoluciones en G, como en el Excel).
+# Filas del cuadre canje enviado que salen de la hoja CAI 160 A: el VALOR TOTAL
+# del grupo ENVIADO (A SU FAVOR) del codigo, sumado en todos los BIN. Verificado
+# contra el cuadre real del 10-12-2026: pagos 04 y reembolso 08 van al debito,
+# devolucion 16 al credito (una fila por BIN, 16-23). El CONSOLIDADO no sirve:
+# mezcla lo recibido (p. ej. reembolsos recibidos de 46 millones contra 154.307
+# enviados).
 SECCION_CAI160 = "CAI0160A"
-NOTA_CAI160 = ("Carta hoja CAI 160 A, VALOR TOTAL consolidado. Columna y signo pendientes de validar "
-               "contra un cuadre y una Carta del mismo dia.")
+NOTA_CAI160 = "Carta hoja CAI 160 A, VALOR TOTAL del grupo ENVIADO (verificado con el cuadre del 10-12-2026)."
 CUENTA_DEVOLUCION_VENTAS = "196095001859"
 CONCEPTO_DEVOLUCION_VENTAS = "017- CANJE ENV DEVOLUCION VENTAS 16-MP2 HA26"
 FILAS_DEVOLUCION_VENTAS = tuple(range(16, 24))
+# fila, cuenta, concepto, codigo, lado. El lado de la 26 (representacion 36
+# enviada) aun no se ha visto con valor en un cuadre real.
+FILAS_CAI160 = (
+    (6, "299095107", "017- PAGOS EFECTUADOS CENTRO 0", "04", "debito"),
+    (26, "196095001861", "017- CANJE ENV REPRESENTACION VENTAS 36 -MP2", "36", "credito"),
+    (29, "196095001221", "017- ORIGINAL REEMBOLSO", "08", "debito"),
+)
 
 
-def _cai160(carta: Sequence[Mapping], codigo: str) -> list[tuple[str, Decimal]]:
+def _cai160(carta: Sequence[Mapping], codigo: str) -> list[tuple[str, Decimal]] | None:
+    """(concepto, ENVIADO) por BIN con envio del codigo; None si la Carta se
+    proceso antes de guardar el grupo ENVIADO (hay que reprocesarla)."""
     salida = []
     for f in carta:
         if f.get("seccion") != SECCION_CAI160 or f.get("motivo_codigo") != f"CAI160_{codigo}":
             continue
-        valor = _dec(f.get("valor_total"), "valor_total")
+        if f.get("valor_enviado") is None:
+            return None
+        valor = _dec(f.get("valor_enviado"), "valor_enviado")
         if valor:
             salida.append((str(f.get("concepto") or ""), valor))
     return salida
-
-
-def _por_signo(valor: Decimal) -> dict:
-    if valor < 0:
-        return {"credito": (-valor, CALCULADO)}
-    return {"debito": (valor, CALCULADO)}
 
 
 def _filas_cai160(carta: Sequence[Mapping] | None) -> list[dict]:
@@ -313,27 +318,32 @@ def _filas_cai160(carta: Sequence[Mapping] | None) -> list[dict]:
     hoja CAI 160 A, no se generan y quedan como captura manual."""
     if not carta or not any(f.get("seccion") == SECCION_CAI160 for f in carta):
         return []
-    formula = "SUM(VALOR TOTAL consolidado, codigo {c}, todos los BIN) de CAI 160 A"
+    formula = "SUM(VALOR TOTAL ENVIADO, codigo {c}, todos los BIN) de CAI 160 A"
+    reprocesar: Celda = (None, "CARTA_REPROCESAR_CAI160_ENVIADO")
     filas = []
-    for fila, cuenta, concepto, codigo in (
-        (6, "299095107", "017- PAGOS EFECTUADOS CENTRO 0", "04"),
-        (26, "196095001861", "017- CANJE ENV REPRESENTACION VENTAS 36 -MP2", "36"),
-        (29, "196095001221", "017- ORIGINAL REEMBOLSO", "08"),
-    ):
-        total = sum((v for _, v in _cai160(carta, codigo)), CERO)
-        filas.append(_fila(fila, cuenta, concepto, **_por_signo(total), formula=formula.format(c=codigo),
+    for fila, cuenta, concepto, codigo, lado in FILAS_CAI160:
+        enviados = _cai160(carta, codigo)
+        celda = reprocesar if enviados is None else (sum((v for _, v in enviados), CERO), CALCULADO)
+        filas.append(_fila(fila, cuenta, concepto, **{lado: celda}, formula=formula.format(c=codigo),
                            fuente="CAI160", nota=NOTA_CAI160))
     # Devolucion ventas: el Excel la digita en varias filas (16-23), una por
-    # valor; se pone una por BIN con movimiento y lo que no quepa va a la 23.
+    # BIN con envio; lo que no quepa va a la 23.
     devoluciones = _cai160(carta, "16")
+    if devoluciones is None:
+        filas.append(_fila(FILAS_DEVOLUCION_VENTAS[0], CUENTA_DEVOLUCION_VENTAS, CONCEPTO_DEVOLUCION_VENTAS,
+                           credito=reprocesar, formula="CAI 160 A codigo 16", fuente="CAI160", nota=NOTA_CAI160))
+        return filas
     grupos = devoluciones[:len(FILAS_DEVOLUCION_VENTAS) - 1]
     resto = devoluciones[len(FILAS_DEVOLUCION_VENTAS) - 1:]
     if resto:
         grupos.append((f"{len(resto)} BIN adicionales", sum((v for _, v in resto), CERO)))
     for fila, (origen, valor) in zip(FILAS_DEVOLUCION_VENTAS, grupos):
-        filas.append(_fila(fila, CUENTA_DEVOLUCION_VENTAS, CONCEPTO_DEVOLUCION_VENTAS, **_por_signo(valor),
-                           formula=f"CAI 160 A codigo 16: {origen}", fuente="CAI160", nota=NOTA_CAI160))
+        filas.append(_fila(fila, CUENTA_DEVOLUCION_VENTAS, CONCEPTO_DEVOLUCION_VENTAS, credito=(valor, CALCULADO),
+                           formula=f"CAI 160 A codigo 16, ENVIADO: {origen}", fuente="CAI160", nota=NOTA_CAI160))
     return filas
+
+
+NOTA_CARTA_1210 = "Valor de la Carta 224A, verificado con el cuadre real del 10-12-2026."
 
 
 def _carta_enviado_concepto(carta: Sequence[Mapping], prefijo: str) -> Celda:
@@ -348,6 +358,20 @@ def _carta_enviado_concepto(carta: Sequence[Mapping], prefijo: str) -> Celda:
             total += valor
             encontrado = True
     return (total, CALCULADO) if encontrado else (CERO, "SIN_DATO_EXCEL_CERO")
+
+
+def _carta_canje_internacional(carta: Sequence[Mapping]) -> Celda:
+    """TOTALES CANJE INTERNACIONAL de la Carta 224A (adquirencia MC/INTER)."""
+    filas = [f for f in carta if f.get("motivo_codigo") == "TOTAL_CANJE_INTERNACIONAL"]
+    if not filas:
+        return CERO, "SIN_DATO_EXCEL_CERO"
+    total = CERO
+    for f in filas:
+        valor = _dec(f.get("valor_principal"), "valor_principal")
+        if valor is None:
+            return None, "DATO_INCOMPLETO"
+        total += valor
+    return total, CALCULADO
 
 
 def _bloques_carta(carta: Sequence[Mapping] | None) -> tuple[dict, dict, dict]:
@@ -373,8 +397,12 @@ def _bloques_carta(carta: Sequence[Mapping] | None) -> tuple[dict, dict, dict]:
         redeban = _signo_carta(carta, "VR A CARGO REDEBA", invertir=True)
         outclear = _signo_carta(carta, "A FAVOR OUTCLEAR", invertir=False)
         doc = _signo_carta(carta, "VR A CARGO DOC DE", invertir=True)
+        standard_rate = _signo_carta(carta, "CARGO STANDARD RATE", invertir=True)
+        dcc = _signo_carta(carta, "CONVERS. DCC", invertir=True)
+        internacional = _carta_canje_internacional(carta)
     else:
-        redeban = outclear = doc = (_faltante("CARTA"), _faltante("CARTA"))
+        redeban = outclear = doc = standard_rate = dcc = (_faltante("CARTA"), _faltante("CARTA"))
+        internacional = _faltante("CARTA")
     electronico = [
         _fila(50, "511595037", "017- VR A CARGO REDEBAN $374 (DOBLE SWCHIT)", debito=redeban[0], credito=redeban[1],
               formula='F=IF(s<0,s*-1,0); G=IF(s>0,s*-1,0); s=SUMIF(CARTA!B,"VR A CARGO REDEBA",CARTA!C)', fuente="CARTA"),
@@ -382,7 +410,17 @@ def _bloques_carta(carta: Sequence[Mapping] | None) -> tuple[dict, dict, dict]:
               formula='F=IF(s<0,s,0); G=IF(s>0,s,0); s=SUMIF(CARTA!B,"A FAVOR OUTCLEAR",CARTA!C)', fuente="CARTA"),
         _fila(55, "519095067", "017- VR. COBRO (DOC DEP )FOTOCO DEP. ELECTR.", debito=doc[0], credito=doc[1],
               formula='F=IF(s<0,s*-1,0); G=IF(s>0,s*-1,0); s=SUMIF(CARTA!B,"VR A CARGO DOC DE",CARTA!C)', fuente="CARTA"),
+        # Filas que el cuadre real del 10-12-2026 llena con la Carta 224A.
+        _fila(49, CUENTA_DEPO_INT, "017-depos inter master credibanco", credito=internacional, fuente="CARTA",
+              formula="Carta 224A: TOTALES CANJE INTERNACIONAL (MC/INTER)", nota=NOTA_CARTA_1210),
+        _fila(51, "411514023", "017-CARGO STANDARD RATE  AJUSTE AMEX", debito=standard_rate[0], credito=standard_rate[1],
+              formula='F=IF(s<0,s*-1,0); G=IF(s>0,s*-1,0); s=SUMIF(CARTA!B,"CARGO STANDARD RATE",CARTA!C)',
+              fuente="CARTA", nota=NOTA_CARTA_1210),
+        _fila(54, CUENTA_DEPO_INT, "DCC ORIGINAL SALE", debito=dcc[0], credito=dcc[1],
+              formula='F=IF(s<0,s*-1,0); G=IF(s>0,s*-1,0); s=SUMIF(CARTA!B,"CONVERS. DCC",CARTA!C)',
+              fuente="CARTA", nota=NOTA_CARTA_1210),
     ]
+    electronico.sort(key=lambda f: f["fila"])
     cargo = (lambda campo: _carta_totales(carta, "A_CARGO", "TOTAL_CANJE_RECIBIDO", campo, VARIANTES_TOTALES)) if hay else (lambda campo: _faltante("CARTA"))
     manual.sort(key=lambda f: f["fila"])
     return (_bloque("CUADRE_CANJE_MANUAL", "Cuadre canje manual (enviado)", 42, manual),
@@ -450,7 +488,9 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
     f57 = _op(sumar, c2("017-CANJE RECIBIDO TARJETA CREDITO"), MANUAL_VACIA, MANUAL_VACIA, MANUAL_VACIA)
     g58 = c2("017-CANJE RECIBIDO TARJETA CREDITO PAGOS")
     g59 = c3("017-CANJE RECIBIDO TARJETA CREDITO REVERSION VENTAS 26 VLR. TOTAL")
-    g60 = c3("017-ORIGINAL REEMBOLSOS CREDITO")
+    # Reembolsos: el cuadre real del 10-12-2026 lleva el VL INTERC (neto de
+    # comision; = CAI 160 A recibido codigo 08), no el VL TOTAL.
+    g60 = c2("017-ORIGINAL REEMBOLSOS CREDITO")
     g61 = c2("017-CANJE RECIBIDO TC REVERSION AVANCES 22")
     f62 = c2("017-CANJE RECIBIDO TC REVERSION PAGOS 24")
     f84 = c3("017-CANJE RECIBIDO TARJETA DEBITO REGALO")
@@ -475,7 +515,7 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
         _fila(59, "299095302", "017-CANJE RECIBIDO TARJETA CREDITO REVERSION VENTAS 26 VLR. TOTAL", credito=g59,
               fuente=t, formula="=IF(ISNA(VLOOKUP(C59,TOTALES!A:C,3,0)),0,VLOOKUP(C59,TOTALES!A:C,3,0))"),
         _fila(60, "299095302", "017-ORIGINAL REEMBOLSOS CREDITO", credito=g60, fuente=t,
-              formula="=IF(ISNA(VLOOKUP(C60,TOTALES!A:C,3,0)),0,VLOOKUP(C60,TOTALES!A:C,3,0))"),
+              formula="VL INTERC de TOTALES (0 si no esta); verificado con el cuadre del 10-12-2026"),
         _fila(61, "299095302", "017-CANJE RECIBIDO TC REVERSION AVANCES 22", credito=g61, fuente=t,
               formula="=IF(ISNA(VLOOKUP(C61,TOTALES!A:B,2,0)),0,VLOOKUP(C61,TOTALES!A:B,2,0))"),
         _fila(62, "299095302", "017-CANJE RECIBIDO TC REVERSION PAGOS 24", debito=f62, fuente=t,
@@ -488,8 +528,8 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
         _fila(68, "299095301", "017-CANJE RECIBIDO TARJETA DEBITO REVERSIONES PAGOS",
               debito=c2("017-CANJE RECIBIDO TARJETA DEBITO REVERSIONES PAGOS"), fuente=t,
               formula="=IF(ISNA(VLOOKUP(C68,TOTALES!A:B,2,0)),0,VLOOKUP(C68,TOTALES!A:B,2,0))"),
-        _fila(69, "299095301", "017-ORIGINAL REEMBOLSOS DEBITO", credito=c3("017-ORIGINAL REEMBOLSOS DEBITO"),
-              fuente=t, formula="=IF(ISNA(VLOOKUP(C69,TOTALES!A:C,3,0)),0,VLOOKUP(C69,TOTALES!A:C,3,0))"),
+        _fila(69, "299095301", "017-ORIGINAL REEMBOLSOS DEBITO", credito=c2("017-ORIGINAL REEMBOLSOS DEBITO"),
+              fuente=t, formula="VL INTERC de TOTALES (0 si no esta); verificado con el cuadre del 10-12-2026"),
         _fila(70, "196095001770", "017-OP CNBS", debito=FIJO_CERO, fuente="FIJO", formula="0"),
         _fila(71, "196095001813", "017-NOTAS DEBITO CANJE RECIBIDO",
               debito=c2("017-NOTAS DEBITO CANJE RECIBIDO"), fuente=t,
@@ -603,16 +643,18 @@ def _bloque_depositos(depo: Sequence[Mapping] | None, movimientos_host: Sequence
                                 bool(_entero(f.get("valores_invalidos", 0))))
             valor_tasa = _dec(f.get("tasa_intercambio_cruda"), "tasa_intercambio_cruda")
             tasa_incompleta = bool(_entero(f.get("nulos_tasa", 0)))
-            # Columna TII: INTER si AMEX internacional, u oficina 0090 en tx 02/06/26;
-            # si no, ASC solo cuando la tasa es distinta de cero.
-            inter = amex == "AMEX INTERNACIONAL" or (oficina == "0090" and tipo in ("02", "06", "26"))
-            if inter:
-                p_tasa.agregar(TII_INTER, valor_tasa, tasa_incompleta)
-            elif tasa_incompleta or valor_tasa is None or valor_tasa != 0:
-                p_tasa.agregar(TII_ASC, valor_tasa, tasa_incompleta)
-            if amex == "AMEX INTERNACIONAL":
-                p_tasa.agregar(TII_AMEX_INT, valor_tasa, tasa_incompleta)
-            if tipo in ("02", "42") and oficina != "0090":
+            internacional = oficina in OFICINAS_INTERNACIONALES
+            # Columna TII, solo tx 02/06/26 (en la tx 25 la "tasa" es el valor del
+            # movimiento): INTER si AMEX internacional u oficina internacional
+            # (0090/0092); si no, ASC solo cuando la tasa es distinta de cero.
+            if tipo in TIPOS_TII:
+                if amex == "AMEX INTERNACIONAL" or internacional:
+                    p_tasa.agregar(TII_INTER, valor_tasa, tasa_incompleta)
+                elif tasa_incompleta or valor_tasa is None or valor_tasa != 0:
+                    p_tasa.agregar(TII_ASC, valor_tasa, tasa_incompleta)
+                if amex == "AMEX INTERNACIONAL":
+                    p_tasa.agregar(TII_AMEX_INT, valor_tasa, tasa_incompleta)
+            if tipo in ("02", "42") and not internacional:
                 cantidad_atm += _entero(f.get("cantidad", 0))
 
         def total(c: str) -> Celda:

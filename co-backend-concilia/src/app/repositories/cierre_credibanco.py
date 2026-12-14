@@ -157,6 +157,8 @@ class CierreCredibancoRepository:
                               SUM(valor_fotocopias) AS valor_fotocopias,
                               SUM(valor_red) AS valor_red,
                               SUM(valor_total) AS valor_total,
+                              SUM(valor_incoming) AS valor_recibido,
+                              SUM(valor_outgoing) AS valor_enviado,
                               COUNT(*) FILTER (WHERE valor_proceso IS NULL)::integer AS nulos_proceso,
                               COUNT(*) FILTER (WHERE valor_financiacion IS NULL)::integer AS nulos_financiacion,
                               COUNT(*) FILTER (WHERE valor_fotocopias IS NULL)::integer AS nulos_fotocopias,

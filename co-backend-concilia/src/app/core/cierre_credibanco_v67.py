@@ -12,7 +12,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
-from app.core.clasificacion_depo_integral import clasificar as clasificar_depo_au
+from app.core.clasificacion_depo_integral import OFICINAS_INTERNACIONALES, clasificar as clasificar_depo_au
 from app.core.plantilla_maestra_credibanco import (
     VARIANTES_TOTALES, construir_plantilla_maestra, control_impresion, marcar_carga_incompleta,
 )
@@ -350,11 +350,13 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
             )
 
         concepto_tii = None
-        if amex == "AMEX INTERNACIONAL":
+        if tipo not in {"02", "06", "26"}:
+            pass  # tx 25/42: la "tasa" no es TII (en la 25 es el valor del movimiento)
+        elif amex == "AMEX INTERNACIONAL":
             concepto_tii = (
                 "017-TASA INTERBAN TD-TC D.E. VISA TII INTER"
             )
-        elif oficina == "0090" and tipo in {"02", "06", "26"}:
+        elif oficina in OFICINAS_INTERNACIONALES:
             concepto_tii = (
                 "017-TASA INTERBAN TD-TC D.E. VISA TII INTER"
             )
@@ -373,7 +375,7 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
             concepto_tii_amex = "017-TII AMEX INTERNACIONAL"
 
         concepto_comision_atm = None
-        if tipo in {"02", "42"} and oficina != "0090":
+        if tipo in {"02", "42"} and oficina not in OFICINAS_INTERNACIONALES:
             concepto_comision_atm = (
                 "017-VR. COMISIONES ADQ EN ATMs BBV $3.088"
             )
