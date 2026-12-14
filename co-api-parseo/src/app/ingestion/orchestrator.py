@@ -21,7 +21,9 @@ class ParseoOrchestrator:
     result=parser.parse(source)
     validar_fecha_contenido(parser,result,minio_key)
     ar.set_huella(id_archivo,sha256,version_parser(parser))
-    duplicado=diagnostico_duplicado(ar.buscar_duplicado(id_archivo,sha256))
+    # Un archivo vacio (ej. listado PMPD1322 sin incidencias) tiene siempre la
+    # misma huella: no es una recarga del mismo contenido.
+    duplicado=diagnostico_duplicado(ar.buscar_duplicado(id_archivo,sha256)) if source.stat().st_size else None
     if duplicado: result.diagnosticos.append(duplicado)
     ar.set_total(id_archivo,len(result.records));self.conn.commit()
    except Exception as exc:

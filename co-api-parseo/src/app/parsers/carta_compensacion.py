@@ -54,6 +54,7 @@ def _es_presentacion(norm):
 
 class CartaCompensacionParser(Parser):
  tipo_insumo="CARTA_COMPENSACION"
+ version="2"  # 2: "CARGO DE $" repetido = POSICION_NETA_REPETIDA
  sheet_224="carta compensacion 224A"
  sheet_228="CAI228A"
 
@@ -128,6 +129,19 @@ class CartaCompensacionParser(Parser):
      r.records.append({"numero_linea":n,"seccion":"CAI0224A","motivo_codigo":"POSICION_NETA","es_control":True,
       "lado":None,"concepto":"VALOR NETO A SU CARGO","valor_principal":valor})
      posicion_neta_224.append(valor); neta_vista=True
+     continue
+   else:
+    # La carta real (101226.xlsx, 10-12-2026) imprime dos veces seguidas la
+    # linea "CARGO DE $ <valor>". Si repite el mismo valor es la misma posicion
+    # neta (se cuenta aparte, no como "sin regla"); si trae otro valor, la
+    # carta es ambigua y se deja al cuadre 224A vs 228A, que exige una sola.
+    m=RE_CARGO_DE.search(line)
+    if m:
+     valor=_num(m.group(1))
+     if valor==posicion_neta_224[-1]:
+      _descarta("POSICION_NETA_REPETIDA")
+     else:
+      posicion_neta_224.append(valor)
      continue
 
    if RE_TOTALES_FAVOR.search(line):

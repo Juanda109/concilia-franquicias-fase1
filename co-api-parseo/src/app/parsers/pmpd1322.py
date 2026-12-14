@@ -59,6 +59,7 @@ from pathlib import Path
 
 from app.ingestion.result import IngestionResult, RecordError
 from app.parsers._listado_host import leer_texto
+from app.parsers._tarjeta import enmascarar_linea, enmascarar_tarjeta  # noqa: F401 (reexport)
 from app.parsers.base import Parser
 
 ANCHO = 133
@@ -90,28 +91,6 @@ _RE_OFICINA = re.compile(r"OFICINA:\s*(\S+)")
 # Textos separados por al menos dos espacios (un nombre como
 # "LATAM AIRLINES GROUP S A" queda como un solo texto).
 _RE_TEXTO = re.compile(r"\S+(?: \S+)*")
-_RE_DIGITOS = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
-
-
-def _luhn(numero: str) -> bool:
-    total = 0
-    for i, ch in enumerate(reversed(numero)):
-        d = int(ch)
-        if i % 2:
-            d = d * 2 - 9 if d > 4 else d * 2
-        total += d
-    return total % 10 == 0
-
-
-def enmascarar_tarjeta(numero: str) -> str:
-    numero = (numero or "").strip()
-    if len(numero) < 13:
-        return numero
-    return numero[:6] + "*" * (len(numero) - 10) + numero[-4:]
-
-
-def enmascarar_linea(linea: str) -> str:
-    return _RE_DIGITOS.sub(lambda m: enmascarar_tarjeta(m.group()) if _luhn(m.group()) else m.group(), linea)
 
 
 def _es_guiones(cuerpo: str) -> bool:
@@ -302,7 +281,7 @@ def _controles_fecha(cabeceras, controles):
     controles.append({"codigo": "FECHA_LISTADO", "obtenido": fechas[0] if len(fechas) == 1 else fechas or None})
 
 
-VERSION = "3"
+VERSION = "4"  # 4: listado de incidencias vacio = dia sin incidencias
 
 
 def _convertir(inc, errores):
@@ -322,6 +301,21 @@ def _convertir(inc, errores):
                                        "Fecha de operacion no reconocida", inc["fecha_operacion"]))
 
 
+def _sin_incidencias(source: Path, result: IngestionResult) -> bool:
+    """Un listado de incidencias sin contenido es un dia sin incidencias, no un
+    error: en produccion el job no imprime nada si no hay incidencias (ej.
+    COBP...MPLC5435.D1261210.TXT llega en 0 bytes y el del dia siguiente trae
+    cabecera + 1 incidencia). Queda Procesado con 0 filas y un diagnostico
+    LISTADO_SIN_INCIDENCIAS para que se vea en la traza. Mismo criterio de
+    "vacio" que ARCHIVO_VACIO en _listado_host (solo espacios/NUL)."""
+    if source.read_bytes().replace(b"\x00", b" ").strip():
+        return False
+    result.diagnosticos.append(RecordError(None, None, "LISTADO_SIN_INCIDENCIAS",
+                                           "El listado no trae contenido: se toma como dia sin incidencias"))
+    result.controls.append({"codigo": "TOTAL_INCIDENCIAS", "obtenido": 0})
+    return True
+
+
 class PMPD1322Parser(Parser):
     """MPLS5434 MEP-INCIDENCIAS -> CON_PMPD1322_INCIDENCIA (padre) +
     CON_PMPD1322_OPERACION (detalle, una por incidencia)."""
@@ -330,6 +324,8 @@ class PMPD1322Parser(Parser):
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
+        if _sin_incidencias(source, result):
+            return result
         lineas = leer_texto(source, result, self.tipo_insumo)
         if lineas is None:
             return result
@@ -375,6 +371,8 @@ class PMPD1322RedebanParser(Parser):
 
     def parse(self, source: Path):
         result = IngestionResult(self.tipo_insumo)
+        if _sin_incidencias(source, result):
+            return result
         lineas = leer_texto(source, result, self.tipo_insumo)
         if lineas is None:
             return result
