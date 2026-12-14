@@ -1,0 +1,8 @@
+1 BBVA                                          MEDIOS DE PAGO - CENTRO ADMINISTRADOR                             FECHA:  00-00-0000 
+  MPLS5435                                   LISTADO DE TODAS LAS INCIDENCIAS RECIBIDAS                           PAGINA:          1 
+0 OFICINA:                                                                                                                           
+0------------------------------------------------------------------------------------------------------------------------------------
+ -   NUMERO     NUMERO REFERENCIA       C. INC.   RAZON      NUMERO DE TARJETA         FECHA OPERACION              IMPORTE   COD M/O
+ ------------------------------------------------------------------------------------------------------------------------------------
+00000001        55432866344205044924724   05      DE BAJA     5536439920087949            2026-12-10              154,247.00   00    
+0               AVG*AVGAP1730459192                                                                                                  
