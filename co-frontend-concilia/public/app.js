@@ -1882,19 +1882,57 @@ function tagPlantilla(estado, titulo = '') {
   return `<span class="tag ${badgeForPlantilla(estado)}" title="${esc(titulo || estado || '')}">${esc(ESTADO_PLANTILLA_LABEL[estado] || estado || '—')}</span>`;
 }
 
-// La página sigue el formato de la hoja que diligencia Operaciones
-// (PLANTILLA_MAESTRA_LAYOUT, generado del Excel del 13-nov): mismas filas,
-// mismo orden, secciones y subtotales al pie con las fórmulas del Excel.
-// Cada fila calculada por el motor se ubica por cuenta + concepto (no por
-// número de fila, porque la plantilla del motor es una versión anterior).
+// La página sigue el formato de la hoja VISA de "00_Soportes Carga Masiva"
+// (PLANTILLA_MAESTRA_LAYOUT): mismas filas y orden, columnas CUENTA, CONCEPTO,
+// NIT, REFE, DEBITO, CREDITO y las de carga masiva (H-N, P-R) con las
+// fórmulas de la hoja. Cada fila calculada por el motor se ubica por
+// cuenta + concepto (no por número de fila: el motor numera con la versión
+// anterior de la plantilla).
 const normConceptoPlantilla = (s) => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();
 
-// Controles que la hoja calcula al lado de un subtotal.
-const CONTROL_SUBTOTAL_PLANTILLA = {
-  42: ['J40_VALIDACION_CANJE_ENVIADO', 'J40 · Validación canje enviado (debe dar 0)'],
-  98: ['J90_VALIDACION_CANJE_RECIBIDO_CARTA', 'J90 · Validación canje recibido vs Carta (debe dar 0)'],
-  123: ['H103_VALIDACION_DEPOSITOS', 'H103 · Validación depósitos'],
-};
+// Controles del motor que la hoja anterior mostraba junto a un subtotal; la
+// hoja VISA no tiene esos subtotales, se muestran en su propia tabla.
+const CONTROLES_PLANTILLA = [
+  ['J40_VALIDACION_CANJE_ENVIADO', 'J40 · Validación canje enviado (debe dar 0)'],
+  ['J90_VALIDACION_CANJE_RECIBIDO_CARTA', 'J90 · Validación canje recibido vs Carta (debe dar 0)'],
+  ['H103_VALIDACION_DEPOSITOS', 'H103 · Validación depósitos'],
+  ['F99_G99_CUADRE_CANJE_DEPOSITOS', 'F99/G99 · Cuadre canje vs depósitos'],
+];
+
+// Fila de la cuenta 196095001830 donde la hoja pone los rechazos PMPD1322 (G65 en la versión anterior).
+const CUENTA_RECHAZOS_PLANTILLA = '196095001830';
+const CONCEPTO_RECHAZOS_PLANTILLA = '017-RECH CJE RECIBIDO NAL TC PMPD1322';
+
+// Fecha de la jornada como en E2 de la hoja (DDMMAA).
+function fechaRefePlantilla(fecha) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fecha || ''));
+  return m ? `${m[3]}${m[2]}${m[1].slice(2)}` : '';
+}
+
+// Columnas de carga masiva de la hoja (H-N, P-R) para una línea.
+function cargaMasivaPlantilla(f, fechaRefe) {
+  const cuenta = String(f.cuenta || '');
+  const concepto = String(f.concepto || '');
+  const centro = cuenta === '411514023' ? '17'
+    : cuenta === '299095038' ? '1258'
+      : cuenta === '196095001813' && concepto.slice(0, 9) === '017-REPRE' ? '17'
+        : (cuenta[0] === '4' || cuenta[0] === '5') ? '931' : '17';
+  const refe = f.refe_fija != null ? f.refe_fija : (f.refe_prefijo != null ? `${f.refe_prefijo}${fechaRefe}` : '');
+  const conValor = f.fuente != null;
+  return {
+    refe,
+    H: centro,
+    I: cuenta.slice(0, 12),
+    J: 'COP',
+    K: '001300175100837295',
+    L: `${f.nit || ''}${refe}`,
+    M: conValor ? Math.round((Number(f.debito || 0) - Number(f.credito || 0)) * 100) / 100 : null,
+    N: concepto.slice(0, 22),
+    P: 3,
+    Q: '860032909',
+    R: 7,
+  };
+}
 
 function ubicarFilasMotor(p, layout) {
   const lineas = layout.filter((x) => x.tipo === 'linea');
@@ -1913,7 +1951,7 @@ function ubicarFilasMotor(p, layout) {
   return { porFila, sinUbicar };
 }
 
-// Evalúa las fórmulas de subtotal del Excel: SUM(F6:F41), +F98+F56+F42, +F211-G211.
+// Evalúa las fórmulas de subtotal del Excel: SUM(F126:F197), +F198+SUM(F118:F125), +F201-G201.
 function evaluarFormulaPlantilla(formula, valores) {
   if (!formula) return null;
   let expr = String(formula).replace(/^=/, '');
@@ -1937,6 +1975,8 @@ function construirPlantillaExcel(p, vd) {
   const { porFila, sinUbicar } = ubicarFilasMotor(p, layout);
   const valores = new Map();
   const f5 = (vd?.liquidacion?.celdas || {}).F5;
+  const filaRechazos = layout.find((x) => x.tipo === 'linea' && x.cuenta === CUENTA_RECHAZOS_PLANTILLA
+    && normConceptoPlantilla(x.concepto) === CONCEPTO_RECHAZOS_PLANTILLA)?.fila;
   const filas = [];
   for (const x of layout) {
     const fila = { ...x };
@@ -1947,7 +1987,7 @@ function construirPlantillaExcel(p, vd) {
       } else if (x.fila === 5 && f5) {
         Object.assign(fila, { debito: f5.valor, credito: null, fuente: 'VISA', estado: f5.estado, formula: f5.formula });
       }
-      if (x.fila === 65 && p.rechazos_g65 && !porFila.get(65)) fila.g65 = p.rechazos_g65;
+      if (x.fila === filaRechazos && p.rechazos_g65 && !m) fila.g65 = p.rechazos_g65;
       valores.set(x.fila, { F: Number(fila.debito || 0), G: Number(fila.credito || 0) });
     } else if (x.tipo === 'subtotal' || x.tipo === 'total') {
       fila.debito = evaluarFormulaPlantilla(x.fF, valores);
@@ -1961,26 +2001,37 @@ function construirPlantillaExcel(p, vd) {
   return { filas, sinUbicar };
 }
 
-function filaPlantillaExcelHtml(f, p) {
-  if (f.tipo === 'titulo' || f.tipo === 'seccion') {
-    return `<tr><td colspan="8" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
+// Columnas: Fila | CUENTA | CONCEPTO | NIT | REFE | DEBITO | CREDITO |
+// carga masiva H I J K L M N P Q R (clase "cm", se pueden ocultar) | Fuente | Estado.
+const COLS_PLANTILLA = 19;
+const celdasVaciasCM = '<td class="cm"></td>'.repeat(10);
+
+function filaPlantillaExcelHtml(f, ctx) {
+  if (f.tipo === 'titulo') {
+    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}" style="background:#eef6fa;text-align:center"><b>${esc(f.concepto)}</b></td></tr>`;
+  }
+  if (f.tipo === 'fecha') {
+    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}">${esc(f.concepto)} <b>${esc(ctx.fechaRefe || '—')}</b></td></tr>`;
+  }
+  if (f.tipo === 'encabezado') {
+    return `<tr style="background:#eef6fa"><td class="num">${f.fila}</td><td><b>CUENTA</b></td><td><b>${esc(f.concepto)}</b></td><td><b>NIT</b></td><td><b>REFE</b></td>
+      <td class="num"><b>DEBITO</b></td><td class="num"><b>CREDITO</b></td>${celdasVaciasCM}<td></td><td></td></tr>`;
+  }
+  if (f.tipo === 'vacia') {
+    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}">&nbsp;</td></tr>`;
   }
   if (f.tipo === 'diferencia') {
     const ok = Math.abs(f.diferencia || 0) < 1;
-    return `<tr><td class="num">${f.fila}</td><td></td><td><b>DIFERENCIA</b> <small class="muted">(F211 − G211)</small></td><td></td><td></td>
-      <td class="num"><b>${money(f.diferencia)}</b></td><td></td><td><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span></td></tr>`;
+    return `<tr><td class="num">${f.fila}</td><td></td><td><b>DIFERENCIA</b> <small class="muted">(F201 − G201)</small></td><td></td><td></td><td></td>
+      <td class="num"><b>${money(f.diferencia)}</b></td>${celdasVaciasCM}<td></td><td><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span></td></tr>`;
   }
   if (f.tipo === 'subtotal' || f.tipo === 'total') {
-    const [cod, etiqueta] = CONTROL_SUBTOTAL_PLANTILLA[f.fila] || [];
-    const c = cod ? (p.controles || {})[cod] : null;
-    const control = c
-      ? `<tr><td></td><td></td><td><i>${esc(etiqueta)}</i></td><td></td><td class="num" colspan="2"><i>${money(c.valor)}</i></td><td></td><td>${c.estado ? tagPlantilla(c.estado, c.formula_excel) : ''}</td></tr>`
-      : '';
     const estilo = f.tipo === 'total' ? ' style="background:#f5f9ff"' : '';
-    return `<tr${estilo}><td class="num"><b>${f.fila}</b></td><td></td><td><b>${esc(f.concepto)}</b> <small class="muted" title="Fórmula del Excel">${esc(f.fF || '')}</small></td><td></td>
-      <td class="num"><b>${money(f.debito)}</b></td><td class="num"><b>${money(f.credito)}</b></td><td></td><td></td></tr>${control}`;
+    return `<tr${estilo}><td class="num"><b>${f.fila}</b></td><td></td><td><b>${esc(f.concepto)}</b> <small class="muted" title="Fórmula equivalente (en la hoja es un valor pegado)">${esc(f.fF || '')}</small></td><td></td><td></td>
+      <td class="num"><b>${money(f.debito)}</b></td><td class="num"><b>${money(f.credito)}</b></td>${celdasVaciasCM}<td></td><td></td></tr>`;
   }
   const conValor = f.fuente != null;
+  const cm = cargaMasivaPlantilla(f, ctx.fechaRefe);
   const estado = f.g65
     ? tagG65(f.g65)
     : conValor
@@ -1989,13 +2040,16 @@ function filaPlantillaExcelHtml(f, p) {
   const cuenta = f.cuenta
     ? `<a href="#" onclick="abrirDetallePlantilla(${Number(f.fila)});return false;" title="Ver detalle de la cuenta">${esc(f.cuenta)}</a>`
     : '';
-  // G65: el candidato se ve en cursiva y no entra a F57 ni al subtotal (regla sin homologar).
+  // Rechazos PMPD1322: el candidato se ve en cursiva y no suma en los totales (regla sin homologar).
   const credito = f.g65?.valor != null
-    ? `<i title="Candidato desde MPLS5434: no suma en los subtotales">${money(f.g65.valor)}</i>`
+    ? `<i title="Candidato desde MPLS5434: no suma en los totales">${money(f.g65.valor)}</i>`
     : (conValor ? money(f.credito) : '—');
   return `<tr${conValor || f.g65?.valor != null ? '' : ' class="muted"'}><td class="num">${f.fila}</td><td>${cuenta}</td>
-    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td>
-    <td class="num">${conValor ? money(f.debito) : '—'}</td><td class="num">${credito}</td><td>${esc(f.g65 ? 'MPLS5434' : (f.fuente || ''))}</td><td>${estado}</td></tr>`;
+    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td><td>${esc(cm.refe)}</td>
+    <td class="num">${conValor ? money(f.debito) : '—'}</td><td class="num">${credito}</td>
+    <td class="cm">${esc(cm.H)}</td><td class="cm">${esc(cm.I)}</td><td class="cm">${esc(cm.J)}</td><td class="cm">${esc(cm.K)}</td><td class="cm">${esc(cm.L)}</td>
+    <td class="cm num">${cm.M == null ? '—' : money(cm.M)}</td><td class="cm">${esc(cm.N)}</td><td class="cm">${cm.P}</td><td class="cm">${esc(cm.Q)}</td><td class="cm">${cm.R}</td>
+    <td>${esc(f.g65 ? 'MPLS5434' : (f.fuente || ''))}</td><td>${estado}</td></tr>`;
 }
 
 // ---- Rechazos y controles de los listados Host batch (ver app.core.rechazos_batch) ----
@@ -2077,59 +2131,32 @@ function avisosPlantillaHtml(p) {
   return avisos.join('');
 }
 
-// Bloques colapsables de la plantilla: cada subtotal con SUM(Fa:Fb) agrupa las
-// filas a..b (canje manual, electrónico, recibido, depósitos, internacional
-// enviado y recibido). El subtotal siempre queda visible.
-const gruposPlantillaColapsados = new Set();
+// Columnas de carga masiva (H-N, P-R): visibles por defecto, como en la hoja.
+let plantillaVerCargaMasiva = true;
+let contPaginaPlantilla = null;
 
-function gruposPlantilla(filas) {
-  const grupos = [];
-  for (const f of filas) {
-    const m = f.tipo === 'subtotal' && /^=SUM\(F(\d+):F(\d+)\)$/.exec(f.fF || '');
-    if (m) grupos.push({ id: `g${f.fila}`, desde: Number(m[1]), hasta: Number(m[2]), nombre: f.concepto });
-  }
-  return grupos;
+function togglePlantillaCargaMasiva() {
+  plantillaVerCargaMasiva = !plantillaVerCargaMasiva;
+  renderPaginaPlantillaMaestra(contPaginaPlantilla);
 }
 
-function filasPlantillaHtml(filas, p) {
-  const grupos = gruposPlantilla(filas);
-  const grupoDe = (fila) => grupos.find((g) => fila >= g.desde && fila <= g.hasta);
-  const abiertos = new Set();
-  return filas.map((f) => {
-    const g = f.tipo === 'linea' ? grupoDe(f.fila) : null;
-    let html = filaPlantillaExcelHtml(f, p);
-    if (!g) return html;
-    const colapsado = gruposPlantillaColapsados.has(g.id);
-    html = html.replace(/^<tr/, `<tr data-grupo-plantilla="${g.id}"${colapsado ? ' hidden' : ''}`);
-    if (abiertos.has(g.id)) return html;
-    abiertos.add(g.id);
-    const n = filas.filter((x) => x.tipo === 'linea' && x.fila >= g.desde && x.fila <= g.hasta).length;
-    return `<tr class="grupoPlantilla"><td colspan="8" style="background:#f3f7fb;padding:0">
-        <button type="button" class="grupoPlantillaBtn" data-grupo-btn="${g.id}" aria-expanded="${!colapsado}"
-          onclick="togglePlantillaGrupo('${g.id}')" style="all:unset;cursor:pointer;display:block;width:100%;box-sizing:border-box;padding:6px 8px">
-          <span data-grupo-flecha>${colapsado ? '▸' : '▾'}</span> <b>${esc(g.nombre)}</b>
-          <small class="muted">· filas ${g.desde}-${g.hasta} · ${n} líneas</small></button></td></tr>${html}`;
+function controlesPlantillaHtml(p) {
+  const filas = CONTROLES_PLANTILLA.map(([cod, etiqueta]) => {
+    const c = (p.controles || {})[cod];
+    if (!c) return '';
+    const valor = c.valor != null ? money(c.valor) : (c.debito != null ? `D ${money(c.debito)} · C ${money(c.credito)}` : '—');
+    return `<tr><td>${esc(etiqueta)}</td><td class="num">${valor}</td><td>${c.estado ? tagPlantilla(c.estado, c.formula_excel) : '—'}</td><td class="muted">${esc(c.nota || c.formula_excel || '')}</td></tr>`;
   }).join('');
-}
-
-function togglePlantillaGrupo(id, abrir) {
-  const colapsar = abrir === undefined ? !gruposPlantillaColapsados.has(id) : !abrir;
-  if (colapsar) gruposPlantillaColapsados.add(id); else gruposPlantillaColapsados.delete(id);
-  document.querySelectorAll(`[data-grupo-plantilla="${id}"]`).forEach((tr) => { tr.hidden = colapsar; });
-  const btn = document.querySelector(`[data-grupo-btn="${id}"]`);
-  if (btn) {
-    btn.setAttribute('aria-expanded', String(!colapsar));
-    btn.querySelector('[data-grupo-flecha]').textContent = colapsar ? '▸' : '▾';
-  }
-}
-
-function togglePlantillaTodos(abrir) {
-  document.querySelectorAll('[data-grupo-btn]').forEach((b) => togglePlantillaGrupo(b.dataset.grupoBtn, abrir));
+  if (!filas) return '';
+  return `<div class="card section"><h3>Controles de la plantilla</h3>
+    <p class="muted">Validaciones que calcula el sistema sobre la Carta, TOTALES y td cuadre; no son filas de la carga masiva.</p>
+    <div class="tableScroll"><table class="reconTable"><thead><tr><th>Control</th><th>Valor</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>${filas}</tbody></table></div></div>`;
 }
 
 // Vista principal de "Resultados de conciliación" (ver renderTablaResultado).
 function renderPaginaPlantillaMaestra(cont) {
   if (!cont) return;
+  contPaginaPlantilla = cont;
   const d = ultimoCierreCredibanco;
   const p = d?.plantilla_maestra;
   if (!p) {
@@ -2138,28 +2165,33 @@ function renderPaginaPlantillaMaestra(cont) {
   }
   const { filas } = construirPlantillaExcel(p, ultimaConciliacionVisa);
   filasPlantillaActual = filas;
+  const ctx = { fechaRefe: fechaRefePlantilla(d.fecha_contable || fechaConciliacion) };
   const total = filas.find((f) => f.tipo === 'total') || {};
   const dif = filas.find((f) => f.tipo === 'diferencia') || {};
   const lineas = filas.filter((f) => f.tipo === 'linea');
   const conValor = lineas.filter((f) => f.fuente != null).length;
+  const cm = plantillaVerCargaMasiva;
+  const thCM = ['Centro (H)', 'Cuenta (I)', 'Moneda (J)', 'Cta. banco (K)', 'Referencia (L)', 'Valor (M)', 'Descripción (N)', 'P', 'Q', 'R']
+    .map((t) => `<th class="cm">${t}</th>`).join('');
   cont.innerHTML = `
     <h3 class="section">Plantilla Maestra · Credibanco</h3>
     <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Formato: ${esc(PLANTILLA_MAESTRA_LAYOUT.fuente)}</p>
     <div class="flow summaryFlow">
-      <div class="fc"><small>TOTAL DÉBITO (F211)</small><b>${money(total.debito)}</b></div>
-      <div class="fc"><small>TOTAL CRÉDITO (G211)</small><b>${money(total.credito)}</b></div>
-      <div class="fc"><small>DIFERENCIA (F212)</small><b>${money(dif.diferencia)}</b></div>
+      <div class="fc"><small>TOTAL DÉBITO (F201)</small><b>${money(total.debito)}</b></div>
+      <div class="fc"><small>TOTAL CRÉDITO (G201)</small><b>${money(total.credito)}</b></div>
+      <div class="fc"><small>DIFERENCIA (F202)</small><b>${money(dif.diferencia)}</b></div>
       <div class="fc"><small>LÍNEAS CON VALOR AUTOMÁTICO</small><b>${conValor} de ${lineas.length}</b></div>
     </div>
-    <p class="friendlyNote">Misma hoja que diligencia Operaciones: filas, secciones y subtotales en el mismo orden, con las fórmulas del Excel. Los valores que el sistema ya calcula (Carta de Compensación, TOTALES CAET/CANT, td cuadre DEPO + HA22 y la compensación VISA) se ubican por cuenta y concepto; el resto aparece como <b>Sin fuente automática</b> y cuenta como 0 en los subtotales, por eso la diferencia todavía no es la del cuadre real. Pasa el cursor sobre ⓘ para ver de dónde sale cada fila en el Excel.</p>
+    <p class="friendlyNote">Misma hoja VISA que se sube por carga masiva: filas 4 a 197 en el mismo orden, con CUENTA, CONCEPTO, NIT, REFE (fecha de la jornada en DDMMAA), DEBITO y CREDITO, y las columnas de carga masiva H-N y P-R con las fórmulas de la hoja (Valor M = Débito − Crédito). Los valores que el sistema ya calcula (Carta de Compensación, TOTALES CAET/CANT, td cuadre DEPO + HA22 y la compensación VISA) se ubican por cuenta y concepto; el resto aparece como <b>Sin fuente automática</b> y cuenta como 0 en los totales, por eso la diferencia todavía no es la del cuadre real. En la hoja las filas 198, 199 y 201 son valores pegados; aquí se recalculan con la fórmula que se ve al lado. Pasa el cursor sobre ⓘ para ver de dónde sale cada fila.</p>
     ${avisosPlantillaHtml(p)}
     <div class="actionbar" style="justify-content:flex-end">
-      <button type="button" class="btn" onclick="togglePlantillaTodos(true)">Expandir todo</button>
-      <button type="button" class="btn" onclick="togglePlantillaTodos(false)">Colapsar todo</button>
+      <button type="button" class="btn" onclick="togglePlantillaCargaMasiva()">${cm ? 'Ocultar' : 'Mostrar'} columnas de carga masiva</button>
     </div>
-    <div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead><tr>
-      <th>Fila</th><th>Cuenta</th><th>Concepto</th><th>NIT</th><th>Débito</th><th>Crédito</th><th>Fuente</th><th>Estado</th>
-    </tr></thead><tbody>${filasPlantillaHtml(filas, p)}</tbody></table></div></div>`;
+    ${cm ? '' : '<style>#tablaPlantillaMaestra .cm{display:none}</style>'}
+    <div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable" id="tablaPlantillaMaestra"><thead><tr>
+      <th>Fila</th><th>Cuenta (B)</th><th>Concepto (C)</th><th>NIT (D)</th><th>REFE (E)</th><th>Débito (F)</th><th>Crédito (G)</th>${thCM}<th>Fuente</th><th>Estado</th>
+    </tr></thead><tbody>${filas.map((f) => filaPlantillaExcelHtml(f, ctx)).join('')}</tbody></table></div></div>
+    ${controlesPlantillaHtml(p)}`;
 }
 
 // ---- Vista "Mastercard · Formato PMD" ----
