@@ -61,7 +61,7 @@ class ConciliacionVisaRepository:
             iss = []
             if archivos.get("ISS"):
                 cur.execute(
-                    """SELECT id_archivo, numero_linea, ftsre, nombre, moneda, monto_neto, naturaleza, fecha_valor
+                    """SELECT id_archivo, numero_linea, servicio_liquidacion, ftsre, nombre, moneda, monto_neto, naturaleza, fecha_valor
                        FROM CON_ISS_RESULTADO WHERE id_archivo = ANY(%s) ORDER BY id_archivo, numero_linea""",
                     (archivos["ISS"],),
                 )

@@ -194,6 +194,9 @@ def control_vss_iss(liquidaciones: Sequence[dict], iss_filas: Sequence[Mapping],
     return salida
 
 
+SERVICIO_ISS_INTERNACIONAL = "INTERNATIONAL SETTLEMENT"
+
+
 def advertencias_documentales(fecha: str, liquidaciones: Sequence[dict], iss_filas: Sequence[Mapping]) -> list[str]:
     avisos = []
     for liq in liquidaciones:
@@ -201,10 +204,14 @@ def advertencias_documentales(fecha: str, liquidaciones: Sequence[dict], iss_fil
             avisos.append(f"VSS entidad {liq['entidad']}: moneda de liquidacion {liq['moneda']}, se esperaba USD.")
         if liq["proc_date"] and liq["proc_date"] != fecha:
             avisos.append(f"VSS entidad {liq['entidad']}: PROC DATE {liq['proc_date']} distinta a la jornada {fecha}.")
-    for f in iss_filas:
+    # El PDF puede traer otros servicios de liquidacion (ej. "COLOMBIA VCSS NNSS
+    # (134) - Currency: COP", 10-12-2026): solo el internacional se liquida en
+    # USD y se compara con el VSS. Filas sin servicio = cargas anteriores a V59.
+    internacional = [f for f in iss_filas if f.get("servicio_liquidacion") in (None, SERVICIO_ISS_INTERNACIONAL)]
+    for f in internacional:
         if f.get("moneda") and str(f["moneda"]).strip() != "USD":
             avisos.append(f"International SS FTSRE {f.get('ftsre')}: moneda {f['moneda']}, se esperaba USD.")
-    fechas_iss = sorted({_fecha(f.get("fecha_valor")) for f in iss_filas} - {None})
+    fechas_iss = sorted({_fecha(f.get("fecha_valor")) for f in internacional} - {None})
     if fechas_iss and fechas_iss != [fecha]:
         avisos.append(f"International SS con fecha valor {', '.join(fechas_iss)}; la jornada es {fecha}.")
     return avisos

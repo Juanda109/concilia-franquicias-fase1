@@ -71,6 +71,20 @@ def test_diferencia_vss_iss_y_avisos_de_fecha_y_moneda():
     assert any("EUR" in a for a in r["advertencias"]) and any("2026-07-04" in a for a in r["advertencias"])
 
 
+
+def test_fila_iss_de_otro_servicio_en_cop_no_genera_aviso_de_moneda():
+    """PDF real 10-12-2026: seccion COLOMBIA VCSS NNSS (134) en COP, sin Value Date."""
+    cop = {"id_archivo": 60, "servicio_liquidacion": "COLOMBIA VCSS NNSS", "ftsre": "9000817305",
+           "nombre": "Banco Bilbao Vizcaya Argentaria Colombia", "moneda": "COP", "monto_neto": "27799002.99",
+           "naturaleza": "DB", "fecha_valor": None}
+    internacional = [{**f, "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"} for f in ISS_MUESTRA]
+    r = conciliar(iss=internacional + [cop])
+    assert not any("COP" in a for a in r["advertencias"])
+    assert r["controles"] == conciliar()["controles"]
+    r = conciliar(iss=internacional + [{**cop, "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"}])
+    assert any("COP" in a for a in r["advertencias"])
+
+
 def test_vss120_agrupa_por_concepto_con_signo():
     fila = next(x for x in conciliar()["vss"]["vss120"] if x["concepto"] == "DISPUTE FIN")
     assert fila["clearing"] == "-223.56" and fila["moneda_clearing"] == "USD"
