@@ -1,0 +1,158 @@
+REPORT ID:  VSS-110                                         VISANET SETTLEMENT SERVICE                        PAGE:              1  
+ REPORTING FOR:      1000804673 408573 ACQ BBVA           INTERNATIONAL SETTLEMENT SERVICE                     PROC DATE:   10DEC26  
+ ROLLUP TO:          1000804671 SUMM ACQ BBVA                SETTLEMENT SUMMARY REPORT                         REPORT DATE: 10DEC26  
+ FUNDS XFER ENTITY:  1000804671 SUMM ACQ BBVA                                                                                        
+                                                                                                                                     
+ SETTLEMENT CURRENCY:  USD                                                                                                           
+                                                                                                                                     
+                                                                                                                                     
+                                                                       CREDIT                     DEBIT                     TOTAL    
+                                              COUNT                    AMOUNT                    AMOUNT                    AMOUNT    
+                                                                                                                                     
+ INTERCHANGE VALUE                                                                                                                   
+                                                                                                                                     
+    TOTAL ACQUIRER                            6,250                301,960.77                    171.03                301,789.74CR  
+    TOTAL ISSUER                                  0                      0.00                      0.00                      0.00    
+    TOTAL OTHER                                   0                      0.00                      0.00                      0.00    
+                                                                                                                                     
+    TOTAL INTERCHANGE VALUE                   6,250                301,960.77                    171.03                301,789.74CR  
+                                                                                                                                     
+ REIMBURSEMENT FEES                                                                                                                  
+                                                                                                                                     
+    TOTAL ACQUIRER                                                       2.54                  5,695.75                  5,693.21DB  
+    TOTAL ISSUER                                                         0.00                      0.00                      0.00    
+    TOTAL OTHER                                                          0.00                      0.00                      0.00    
+                                                                                                                                     
+    TOTAL REIMBURSEMENT FEES                                             2.54                  5,695.75                  5,693.21DB  
+                                                                                                                                     
+ VISA CHARGES                                                                                                                        
+                                                                                                                                     
+    TOTAL ACQUIRER                                                       0.00                      0.00                      0.00    
+    TOTAL ISSUER                                                         0.00                      0.00                      0.00    
+    TOTAL OTHER                                                          0.00                      0.00                      0.00    
+                                                                                                                                     
+    TOTAL VISA CHARGES                                                   0.00                      0.00                      0.00    
+                                                                                                                                     
+ TOTAL                                                                                                                               
+                                                                                                                                     
+    TOTAL ACQUIRER                                                 301,963.31                  5,866.78                296,096.53CR  
+    TOTAL ISSUER                                                         0.00                      0.00                      0.00    
+    TOTAL OTHER                                                          0.00                      0.00                      0.00    
+                                                                                                                                     
+    NET SETTLEMENT AMOUNT                                          301,963.31                  5,866.78                296,096.53CR  
+                                                                                                                                     
+                                                                                                                                     
+                                                   *** END OF VSS-110 REPORT ***                                                     
+REPORT ID:  VSS-115                                         VISANET SETTLEMENT SERVICE                        PAGE:              1  
+ REPORTING FOR:      1000804673 408573 ACQ BBVA           INTERNATIONAL SETTLEMENT SERVICE                     PROC DATE:   10DEC26  
+ ROLLUP TO:          1000804671 SUMM ACQ BBVA                SRE SETTLEMENT RECAP REPORT                       REPORT DATE: 10DEC26  
+ FUNDS XFER ENTITY:  1000804671 SUMM ACQ BBVA                                                                                        
+                                                                                                                                     
+ SETTLEMENT CURRENCY:  USD                                                                                                           
+                                                                                                                                     
+                       --------------CREDITS------------- ------------------DEBITS---------- ------------------TOTAL---------------  
+                                 COUNT             AMOUNT           COUNT             AMOUNT           COUNT               AMOUNT    
+                                                                                                                                     
+ ACQUIRER TRANSACTIONS                                                                                                               
+                                                                                                                                     
+ PURCHASE                        6,226         301,960.77                               0.00           6,226           301,960.77CR  
+ MERCHANDISE CREDIT                                  0.00              23              37.04              23                37.04DB  
+ REVERSALS                                           0.00               1             133.99               1               133.99DB  
+                                                                                                                                     
+ TOTAL INTERCHANGE               6,226         301,960.77              24             171.03           6,250           301,789.74CR  
+ REIMBURSEMENT FEES                                  2.54                           5,695.75                             5,693.21DB  
+ VISA CHARGES                                        0.00                               0.00                                 0.00    
+                                                                                                                                     
+ TOTAL ACQUIRER                  6,226         301,963.31              24           5,866.78           6,250           296,096.53CR  
+                                                                                                                                     
+ ISSUER TRANSACTIONS                                                                                                                 
+                                                                                                                                     
+ TOTAL INTERCHANGE                                   0.00                               0.00                                 0.00    
+ REIMBURSEMENT FEES                                  0.00                               0.00                                 0.00    
+ VISA CHARGES                                        0.00                               0.00                                 0.00    
+                                                                                                                                     
+ TOTAL ISSUER                                        0.00                               0.00                                 0.00    
+                                                                                                                                     
+ OTHER TRANSACTIONS                                                                                                                  
+                                                                                                                                     
+ TOTAL INTERCHANGE                                   0.00                               0.00                                 0.00    
+ REIMBURSEMENT FEES                                  0.00                               0.00                                 0.00    
+ VISA CHARGES                                        0.00                               0.00                                 0.00    
+                                                                                                                                     
+ TOTAL OTHER                                         0.00                               0.00                                 0.00    
+                                                                                                                                     
+ TOTAL                           6,226         301,963.31              24           5,866.78           6,250           296,096.53CR  
+                                                                                                                                     
+ FINAL SETTLEMENT NET AMOUNT                                                                                           296,096.53CR  
+                                                                                                                                     
+                                                                                                                                     
+                                                   *** END OF VSS-115 REPORT ***                                                     
+REPORT ID:  VSS-120                                         VISANET SETTLEMENT SERVICE                        PAGE:              1  
+ REPORTING FOR:      1000804673 408573 ACQ BBVA            INTERNATIONAL SETTLEMENT SERVICE                    PROC DATE:   10DEC26  
+ ROLLUP TO:          1000804671 SUMM ACQ BBVA                  INTERCHANGE VALUE REPORT                        REPORT DATE: 10DEC26  
+ FUNDS XFER ENTITY:  1000804671 SUMM ACQ BBVA                                                                                        
+                                                                                                                                     
+                                                                                                                                     
+ SETTLEMENT CURRENCY:  USD                                                                                                           
+ CLEARING CURRENCY:    COP                                                                                                           
+                                                                                                                                     
+                                                                                                                                     
+                                          RATE               COUNT               CLEARING          INTERCHANGE          INTERCHANGE  
+                                         TABLE                                    AMOUNT              VALUE                VALUE     
+                                            ID                                                       CREDITS               DEBITS    
+                                                                                                                                     
+                                                                                                                                     
+ ACQUIRER TRANSACTIONS                                                                                                               
+                                                                                                                                     
+                                                                                                                                     
+   PURCHASE                                                                                                                          
+    ORIGINAL SALE                        A1460               4,466       837,603,470.00CR           239,964.99                       
+                                         A1461               1,760       216,398,627.00CR            61,995.78                       
+    TOTAL ORIGINAL SALE                                      6,226     1,054,002,097.00CR           301,960.77                       
+                                                                                                                                     
+   TOTAL PURCHASE                                            6,226     1,054,002,097.00CR           301,960.77                       
+   NET   PURCHASE                                                                                   301,960.77                       
+                                                                                                                                     
+                                                                                                                                     
+   MERCHANDISE CREDIT                                                                                                                
+    ORIGINAL                             A1460                  14            98,969.00DB                                     28.31  
+                                         A1461                   9            30,530.00DB                                      8.73  
+    TOTAL ORIGINAL                                              23           129,499.00DB                                     37.04  
+                                                                                                                                     
+   TOTAL MERCHANDISE CREDIT                                     23           129,499.00DB                                     37.04  
+   NET   MERCHANDISE CREDIT                                                                                                   37.04  
+                                                                                                                                     
+                                                                                                                                     
+ TOTAL ACQUIRER INTERCHANGE                                  6,249     1,053,872,598.00CR           301,960.77                37.04  
+ NET   ACQUIRER INTERCHANGE                                                                         301,923.73                       
+REPORT ID:  VSS-120                                         VISANET SETTLEMENT SERVICE                        PAGE:              2  
+ REPORTING FOR:      1000804673 408573 ACQ BBVA            INTERNATIONAL SETTLEMENT SERVICE                    PROC DATE:   10DEC26  
+ ROLLUP TO:          1000804671 SUMM ACQ BBVA                  INTERCHANGE VALUE REPORT                        REPORT DATE: 10DEC26  
+ FUNDS XFER ENTITY:  1000804671 SUMM ACQ BBVA                                                                                        
+                                                                                                                                     
+                                                                                                                                     
+ SETTLEMENT CURRENCY:  USD                                                                                                           
+ CLEARING CURRENCY:    USD                                                                                                           
+                                                                                                                                     
+                                                                                                                                     
+                                          RATE               COUNT               CLEARING          INTERCHANGE          INTERCHANGE  
+                                         TABLE                                    AMOUNT              VALUE                VALUE     
+                                            ID                                                       CREDITS               DEBITS    
+                                                                                                                                     
+                                                                                                                                     
+ ACQUIRER TRANSACTIONS                                                                                                               
+                                                                                                                                     
+                                                                                                                                     
+   PURCHASE                                                                                                                          
+    DISPUTE RESP FIN     RVRSL                                   1               133.99DB                                    133.99  
+                                                                                                                                     
+   TOTAL PURCHASE                                                1               133.99DB                                    133.99  
+   NET   PURCHASE                                                                                                            133.99  
+                                                                                                                                     
+                                                                                                                                     
+ TOTAL ACQUIRER INTERCHANGE                                      1               133.99DB                                    133.99  
+ NET   ACQUIRER INTERCHANGE                                                                                                  133.99  
+                                                                                                                                     
+                                                                                                                                     
+                                                   ***  END OF VSS-120 REPORT  ***                                                   
+
