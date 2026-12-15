@@ -643,6 +643,7 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
         depo=depo_ok if ids_depo else None,
         movimientos_host=movimientos_host if "HA22" in validos_por_tipo else None,
         l8=l8,
+        incidencias_pmpd1322=None if "PMPD1322" in incompletos else incidencias_pmpd1322,
         cmi_ha22=(decimal_exacto(cmi_ha22, "cmi_ha22", admite_nulo=False) if cmi_ha22 is not None else Decimal(0))
                  if "HA22" in validos_por_tipo else None)
     for tipo in incompletos & set(TIPOS):

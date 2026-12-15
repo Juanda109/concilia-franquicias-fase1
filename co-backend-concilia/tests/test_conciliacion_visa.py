@@ -162,6 +162,25 @@ def test_validar_captura():
             validar_captura(malo)
 
 
+@pytest.mark.parametrize("texto,esperado", [
+    ("3486,37", "3486.37"), ("3486.37", "3486.37"), ("3.486,37", "3486.37"), ("3,486.37", "3486.37"),
+    (" $ 3.486,37 ", "3486.37"), ("3560", "3560")])
+def test_trm_acepta_coma_o_punto(texto, esperado):
+    assert validar_captura({"M169": texto}) == {"M169": Decimal(esperado)}
+
+
+def test_miles_y_rango_de_la_trm():
+    assert validar_captura({"L170": "1.207.465,59"}) == {"L170": Decimal("1207465.59")}
+    assert validar_captura({"M177": "-1,250,000"}) == {"M177": Decimal("-1250000")}
+    # 3.486 y 3,486 son ambiguos: se rechazan en vez de guardar 3,486 pesos.
+    for malo in ("348637", "3.486", "3,486", "999"):
+        with pytest.raises(CapturaInvalida, match="TRM_FUERA_DE_RANGO"):
+            validar_captura({"M169": malo})
+    for malo in ("34,86.37", "1.2.3", "3486,3.7"):
+        with pytest.raises(CapturaInvalida, match="VALOR_INVALIDO"):
+            validar_captura({"M169": malo})
+
+
 def test_pdf_y_total_correo_salen_del_iss_como_en_la_hoja_10_12():
     # Soportes Carga Masiva 10-12-2026, hoja VISA: T194 =296096.53-1207465.59,
     # T195 = 1207465.59, U194 = 3560, F5 = -4.298.577.500,40.

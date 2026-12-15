@@ -70,8 +70,36 @@ CUENTAS_VISA = tuple(sorted({c for _, c, _, _ in LINEAS_ASIENTO}
 _RE_ENTIDAD = re.compile(r"^\s*(\d+)")
 
 
+# Fuera de este rango la TRM es un error de digitacion (3486,37 -> 348637).
+TRM_MIN, TRM_MAX = Decimal(1000), Decimal(10000)
+_RE_MILES = {sep: re.compile(rf"^-?\d{{1,3}}(\{sep}\d{{3}})+$") for sep in ",."}
+
+
 class CapturaInvalida(ValueError):
     pass
+
+
+def normalizar_numero(valor: Any) -> str | None:
+    """Texto numerico con coma o punto decimal -> formato de Decimal.
+
+    Con los dos separadores, el ultimo es el decimal (3.486,37 y 3,486.37).
+    Uno solo y una vez es decimal (3486,37); repetido son miles (1.250.000).
+    None si los grupos de miles no son validos."""
+    t = re.sub(r"[\s$]", "", str(valor))
+    if "," in t and "." in t:
+        decimal = "," if t.rfind(",") > t.rfind(".") else "."
+    else:
+        sep = "," if "," in t else "."
+        decimal = sep if t.count(sep) == 1 else ("." if sep == "," else ",")
+    miles = "." if decimal == "," else ","
+    entero, *resto = t.split(decimal)
+    if len(resto) > 1 or (resto and miles in resto[0]):
+        return None
+    if miles in entero:
+        if not _RE_MILES[miles].match(entero):
+            return None
+        entero = entero.replace(miles, "")
+    return entero + ("." + resto[0] if resto else "")
 
 
 def _dec(valor: Any) -> Decimal | None:
@@ -98,13 +126,15 @@ def validar_captura(valores: Mapping[str, Any]) -> dict[str, Decimal | None]:
             continue
         if isinstance(valor, (bool, float)):
             raise CapturaInvalida(f"VALOR_INVALIDO:{campo}")  # float pierde precision: se exige texto
-        numero = _dec(str(valor).strip().replace(",", ""))
+        numero = _dec(normalizar_numero(valor))
         if numero is None:
             raise CapturaInvalida(f"VALOR_INVALIDO:{campo}")
         if numero.as_tuple().exponent < -regla["decimales"]:
             raise CapturaInvalida(f"DEMASIADOS_DECIMALES:{campo}")
         if campo == "M169" and numero <= 0:
             raise CapturaInvalida("TRM_NO_POSITIVA")
+        if campo == "M169" and not TRM_MIN <= numero <= TRM_MAX:
+            raise CapturaInvalida("TRM_FUERA_DE_RANGO")
         salida[campo] = numero
     return salida
 

@@ -119,7 +119,6 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "tipo": "linea",
       "cuenta": "196095001859",
       "concepto": "017- CANJE ENV DEVOLUCION VENTAS 16-MP2 HA26",
-      "refe_fija": "70626",
       "nota": "DEVOLUCION VENTAS Se extrae de la carta de compensación hoja CAI160"
     },
     {

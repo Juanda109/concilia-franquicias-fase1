@@ -1201,6 +1201,14 @@ function trmCardHtml() {
     </div>`;
 }
 
+function errorCapturaVisa(detalle) {
+  if (detalle === 'TRM_FUERA_DE_RANGO') return 'la TRM debe estar entre 1.000 y 10.000. Revisa la coma o el punto decimal (ej. 3486,37).';
+  if (detalle === 'TRM_NO_POSITIVA') return 'la TRM debe ser mayor que cero.';
+  if (/^VALOR_INVALIDO/.test(detalle)) return `valor no válido (${detalle.split(':')[1] || ''}). Ej. 3486,37 o 3486.37.`;
+  if (/^DEMASIADOS_DECIMALES/.test(detalle)) return `demasiados decimales (${detalle.split(':')[1] || ''}).`;
+  return detalle;
+}
+
 async function confirmarTrm() {
   const v = (el('trmJornadaInput')?.value || '').trim();
   const msg = el('trmMensaje');
@@ -1223,7 +1231,7 @@ async function confirmarTrm() {
   if (!r.ok) {
     let detalle = `HTTP ${r.status}`;
     try { const j = await r.json(); detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* sin cuerpo */ }
-    msg.textContent = `No se pudo guardar: ${detalle}`;
+    msg.textContent = `No se pudo guardar: ${errorCapturaVisa(detalle)}`;
     boton.disabled = false;
     return;
   }
@@ -1990,7 +1998,8 @@ function cargaMasivaPlantilla(f, fechaRefe) {
   // Fila 191: "26" + MM + DD (261210 el 10-12). Fila 112 (comisiones ATM): día
   // anterior en DMMAA sin cero inicial (91226 el 10-12, 20726 el 03-07).
   const mmdd = fechaRefe ? `${fechaRefe.slice(2, 4)}${fechaRefe.slice(0, 2)}` : '';
-  const refe = f.refe_17mmdd ? (mmdd ? `17${mmdd}` : '')
+  // Filas 16-23: fecha original de la operación (MPLC5434), la calcula el backend.
+  const refe = f.refe != null ? f.refe : f.refe_17mmdd ? (mmdd ? `17${mmdd}` : '')
     : f.refe_26mmdd ? (mmdd ? `26${mmdd}` : '')
     : f.refe_dia_anterior ? refeDiaAnteriorPlantilla(fechaRefe)
     : f.refe_fija != null ? f.refe_fija : (f.refe_prefijo != null ? `${f.refe_prefijo}${fechaRefe}` : '');
@@ -2061,6 +2070,20 @@ const FILA_CAPTURA_MAX = 29;
 const CUENTA_DEVOLUCION_VENTAS = '196095001859';
 const TAG_SIN_DEVOLUCION = '<span class="tag info" title="La Carta (CAI 160 A, código 16) no trae más BIN con devolución de ventas: no hay nada por digitar.">Sin devolución</span>';
 
+const MOTIVO_REFE = {
+  CALCULADO: 'Fecha original de la operación, tomada del listado MPLC5434.',
+  INSUMO_PMPD1322_FALTANTE: 'Falta el listado MPLC5434 (PMPD1322) completo de la jornada.',
+  SIN_COINCIDENCIA_MPLC5434: 'El MPLC5434 no trae operaciones de ese BIN que sumen este valor en una misma fecha.',
+  VARIAS_FECHAS: 'Hay más de una fecha posible en el MPLC5434.',
+};
+
+function refePlantillaHtml(f, refe) {
+  if (!f.refeEstado) return esc(refe);
+  const motivo = esc(MOTIVO_REFE[f.refeEstado] || f.refeEstado);
+  return f.refe != null ? `<span title="${motivo}">${esc(refe)}</span>`
+    : `<span class="tag warn" title="${motivo} Complétala antes de la carga masiva.">Por completar</span>`;
+}
+
 function construirPlantillaExcel(p, vd) {
   const layout = PLANTILLA_MAESTRA_LAYOUT.filas;
   const { porFila, sinUbicar } = ubicarFilasMotor(p, layout);
@@ -2077,6 +2100,7 @@ function construirPlantillaExcel(p, vd) {
       const m = porFila.get(x.fila);
       if (m) {
         Object.assign(fila, { debito: m.debito, credito: m.credito, fuente: m.fuente, estado: m.estado, formula: m.formula_excel, notaMotor: m.nota });
+        if (m.refe_estado) Object.assign(fila, { refe: m.refe, refeEstado: m.refe_estado });
       } else if (x.fila === 5 && f5) {
         Object.assign(fila, { debito: f5.valor, credito: null, fuente: 'VISA', estado: f5.estado, formula: f5.formula });
       }
@@ -2175,7 +2199,7 @@ function filaPlantillaExcelHtml(f, ctx) {
     ? `<i title="Candidato desde MPLS5434: no suma en los totales">${money(f.g65.valor)}</i>`
     : (conValor ? money(f.credito) : '—');
   return `<tr${conValor || f.g65?.valor != null ? '' : ' class="muted"'}><td class="num">${f.fila}</td><td>${cuenta}</td>
-    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td><td>${esc(cm.refe)}</td>
+    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td><td>${refePlantillaHtml(f, cm.refe)}</td>
     <td class="num">${conValor ? money(f.debito) : '—'}</td><td class="num">${credito}</td>
     <td class="cm">${esc(cm.H)}</td><td class="cm">${esc(cm.I)}</td><td class="cm">${esc(cm.J)}</td><td class="cm">${esc(cm.K)}</td><td class="cm">${esc(cm.L)}</td>
     <td class="cm num">${cm.M == null ? '—' : money(cm.M)}</td><td class="cm">${esc(cm.N)}</td><td class="cm">${cm.P}</td><td class="cm">${esc(cm.Q)}</td><td class="cm">${cm.R}</td>
@@ -3031,7 +3055,7 @@ function renderConciliacionVisa(mensaje = '') {
       ${avisoCaptura}
       <div class="tableScroll"><table class="reconTable"><thead><tr><th>Celda</th><th>Concepto</th><th>Estado</th><th>De dónde sale</th><th>Unidad</th><th>Vigente</th><th>Nuevo valor</th><th>Referencia de los insumos</th></tr></thead>
       <tbody>${captura}</tbody></table></div>
-      <p class="filterHint"><b style="color:var(--red)">*</b> Obligatorio. Usa punto como separador decimal (ej. 4012.3456) y signo menos para valores negativos (ej. -500000); las comas de miles se ignoran. La referencia de los insumos es solo para comparar: no se copia sola.</p>
+      <p class="filterHint"><b style="color:var(--red)">*</b> Obligatorio. Puedes usar coma o punto decimal (ej. 4012,3456 o 4012.3456) y signo menos para valores negativos (ej. -500000). La referencia de los insumos es solo para comparar: no se copia sola.</p>
       <div class="actionbar">
         <input type="text" id="visaObservacion" maxlength="500" placeholder="Observación (opcional)" aria-label="Observación de la captura" style="flex:1;min-width:12rem">
         <button type="button" class="btn primary" id="btnGuardarCapturaVisa">Guardar captura</button>
@@ -3093,7 +3117,7 @@ async function guardarCapturaVisa() {
   if (!r.ok) {
     let detalle = `HTTP ${r.status}`;
     try { const j = await r.json(); detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* sin cuerpo */ }
-    if (msg) msg.textContent = `No se pudo guardar: ${detalle}`;
+    if (msg) msg.textContent = `No se pudo guardar: ${errorCapturaVisa(detalle)}`;
     if (boton) boton.disabled = false;
     return;
   }

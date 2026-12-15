@@ -68,7 +68,8 @@ class CierreCredibancoRepository:
             incidencias_pmpd1322 = pmrd8000 = None
             if "PMPD1322" in batch:
                 cur.execute(
-                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe
+                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe, o.fecha_operacion,
+                              SUBSTRING(i.numero_tarjeta FROM '^[0-9]{6}') AS bin
                        FROM CON_PMPD1322_INCIDENCIA i
                        JOIN CON_PMPD1322_OPERACION o ON o.id_incidencia = i.id_pmpd1322_incidencia
                        WHERE i.id_archivo=%s ORDER BY i.numero_linea""",

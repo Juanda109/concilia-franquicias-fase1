@@ -342,6 +342,38 @@ def _filas_cai160(carta: Sequence[Mapping] | None) -> list[dict]:
     return filas
 
 
+_RE_BIN = re.compile(r"\bBIN (\d{6})\b")
+
+
+def _refe_devoluciones(filas: Sequence[dict], incidencias: Sequence[Mapping] | None) -> None:
+    """REFE (DDMMAA) de las filas 16-23: fecha original de la operacion.
+
+    Se toma del listado MPLC5434 cuando las operaciones del mismo BIN en una
+    sola fecha suman el valor de la fila (10-12-2026: 553.200 + 1.041.200 del
+    03-11 = 1.594.400 -> 31126). Sin coincidencia, o con varias fechas posibles,
+    queda vacia con su motivo: nunca se adivina."""
+    for fila in filas:
+        if fila["cuenta"] != CUENTA_DEVOLUCION_VENTAS or fila["credito"] is None:
+            continue
+        fila["refe"] = None
+        if incidencias is None:
+            fila["refe_estado"] = "INSUMO_PMPD1322_FALTANTE"
+            continue
+        m = _RE_BIN.search(fila["formula_excel"])
+        por_fecha: dict[Any, Decimal] = {}
+        for i in incidencias:
+            if m and i.get("bin") == m.group(1) and i.get("fecha_operacion") and i.get("importe") is not None:
+                fecha = i["fecha_operacion"]
+                por_fecha[fecha] = por_fecha.get(fecha, CERO) + abs(Decimal(str(i["importe"])))
+        fechas = [f for f, total in por_fecha.items() if total == Decimal(fila["credito"])]
+        if len(fechas) == 1:
+            # Sin cero inicial, como la guarda Excel (31126).
+            fila["refe"] = str(int(fechas[0].strftime("%d%m%y")))
+            fila["refe_estado"] = CALCULADO
+        else:
+            fila["refe_estado"] = "VARIAS_FECHAS" if fechas else "SIN_COINCIDENCIA_MPLC5434"
+
+
 NOTA_CARTA_1210 = "Valor de la Carta 224A, verificado con el cuadre real del 10-12-2026."
 
 
@@ -757,9 +789,11 @@ def _valor(celda: Celda) -> str | None:
 def construir_plantilla_maestra(*, carta: Sequence[Mapping] | None, canje: Sequence[Mapping] | None,
                                 depo: Sequence[Mapping] | None, movimientos_host: Sequence[Mapping] | None,
                                 l8: Mapping[str, Any] | None = None,
-                                cmi_ha22: Decimal | None = None) -> dict:
+                                cmi_ha22: Decimal | None = None,
+                                incidencias_pmpd1322: Sequence[Mapping] | None = None) -> dict:
     """Cada fuente en None significa insumo no procesado para la jornada."""
     manual, electronico, carta_cargo = _bloques_carta(carta)
+    _refe_devoluciones(manual["filas"], incidencias_pmpd1322)
     recibido, controles_recibido = _bloque_canje_recibido(canje, carta_cargo, l8, cmi_ha22, movimientos_host)
     depositos, contabilidad = _bloque_depositos(depo, movimientos_host)
     bloques = [manual, electronico, recibido, depositos]

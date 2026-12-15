@@ -4,6 +4,8 @@ Las pruebas de regresion usan los valores que la propia Plantilla Maestra.xlsx
 guarda en cache (vinculos a CARTA del 2026-09-01 y a td cuadre) y exigen los
 mismos resultados que calculo Excel.
 """
+from datetime import date
+
 from app.core.plantilla_maestra_credibanco import construir_plantilla_maestra, control_impresion
 
 HOST_OK = "PENDIENTE_HOMOLOGACION_NATURALEZA_Y_FUENTE"
@@ -318,3 +320,30 @@ def test_g65_rechazos_pmpd1322_sale_de_la_cuenta_830_y_suma_en_f57():
     sin_host = plantilla(canje=canje)
     assert fila(sin_host, "TOTAL_CANJE_RECIBIDO", 57)["debito"] == "1000"
     assert fila(sin_host, "TOTAL_CANJE_RECIBIDO", 65)["estado"] == "CELDA_MANUAL_VACIA"
+
+
+# ---------------------------------------------- REFE de devolucion ventas (filas 16-23)
+def _op5434(bin_, dia, importe):
+    return dict(bin=bin_, fecha_operacion=dia, importe=importe, codigo_incidencia="05", numero_linea=1)
+
+
+def test_refe_devoluciones_es_la_fecha_original_de_la_operacion():
+    # Caso real 10-12-2026: dos operaciones del 03-11 suman la fila 16; una del 22-10, la 17.
+    nov3, oct22 = date(2026, 11, 3), date(2026, 10, 22)
+    carta = CARTA_20260901 + [cai160("16", "450407", "1594400"), cai160("16", "459418", "1313410"),
+                              cai160("16", "491268", "300000")]
+    ops = [_op5434("450407", nov3, "553200"), _op5434("450407", nov3, "1041200"),
+           _op5434("459418", oct22, "1313410"), _op5434("459418", date(2026, 10, 25), "500000"),
+           _op5434("404280", nov3, "300000")]  # mismo valor, otro BIN: no sirve
+    r = plantilla(carta=carta, canje=[], l8={"l8": "1"}, incidencias_pmpd1322=ops)
+    refes = [(fila(r, "CUADRE_CANJE_MANUAL", n)["refe"], fila(r, "CUADRE_CANJE_MANUAL", n)["refe_estado"])
+             for n in (16, 17, 18)]
+    assert refes == [("31126", "CALCULADO"), ("221026", "CALCULADO"), (None, "SIN_COINCIDENCIA_MPLC5434")]
+
+
+def test_refe_devoluciones_no_adivina():
+    carta = CARTA_20260901 + [cai160("16", "450407", "100")]
+    dos = [_op5434("450407", date(2026, 11, d), "100") for d in (3, 4)]
+    for ops, estado in ((dos, "VARIAS_FECHAS"), (None, "INSUMO_PMPD1322_FALTANTE")):
+        f = fila(plantilla(carta=carta, canje=[], l8={"l8": "1"}, incidencias_pmpd1322=ops), "CUADRE_CANJE_MANUAL", 16)
+        assert (f["refe"], f["refe_estado"]) == (None, estado)
