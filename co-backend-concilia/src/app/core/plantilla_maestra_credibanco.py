@@ -82,7 +82,6 @@ FILAS_MANUALES = {
     "TOTAL_CANJE_RECIBIDO": (
         (63, "299095302", "CANJE RECIBIDO TAR"),
         (64, "411514005", "TII RECIBIDA EMISO"),
-        (65, "196095001830", "017-RECH CJE RECIBIDO NAL TC PMPD1322"),
         (76, "299095300", "017-COMISIONES EXIT. TARJETA DEBITO $1800 DIFE CONTA"),
         (77, "196095001814", "017-RECHAZOS CANJE RECIBIDO NACIONAL VTA"),
         (78, "196095001814", "017-RECHAZOS CANJE RECIBIDO NACIONAL PAGO"),
@@ -452,7 +451,8 @@ def _pivotes_canje(canje: Sequence[Mapping]) -> tuple[_Pivote, _Pivote, _Pivote,
 
 
 def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
-                           l8: Mapping[str, Any] | None, cmi_ha22: Decimal | None = None) -> tuple[dict, dict]:
+                           l8: Mapping[str, Any] | None, cmi_ha22: Decimal | None = None,
+                           movimientos_host: Sequence[Mapping] | None = None) -> tuple[dict, dict]:
     if canje is None:
         def vl(_columna: int, _concepto: str) -> Celda:
             return _faltante("CAET_CANT")
@@ -485,7 +485,12 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
     restar = lambda a, b: a - b  # noqa: E731
     sumar = lambda *v: sum(v, CERO)  # noqa: E731
 
-    f57 = _op(sumar, c2("017-CANJE RECIBIDO TARJETA CREDITO"), MANUAL_VACIA, MANUAL_VACIA, MANUAL_VACIA)
+    # G65 rechazos PMPD1322: "como esta en cta 830" (Cuadre credibanco 131126,
+    # J57/K57) = debe de la cuenta 196095001830 en HA22 centro 17. Verificado
+    # con el cuadre real del 10-12-2026 (2.907.810). Sin HA22 queda manual vacia.
+    g65 = _host(movimientos_host, "196095001830", "debe") if movimientos_host is not None else MANUAL_VACIA
+    g65_suma = g65 if g65[0] is not None else MANUAL_VACIA
+    f57 = _op(sumar, c2("017-CANJE RECIBIDO TARJETA CREDITO"), MANUAL_VACIA, MANUAL_VACIA, g65_suma)
     g58 = c2("017-CANJE RECIBIDO TARJETA CREDITO PAGOS")
     g59 = c3("017-CANJE RECIBIDO TARJETA CREDITO REVERSION VENTAS 26 VLR. TOTAL")
     # Reembolsos: el cuadre real del 10-12-2026 lleva el VL INTERC (neto de
@@ -515,7 +520,7 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
     filas = [
         _fila(57, "299095302", "017-CANJE RECIBIDO TARJETA CREDITO", debito=f57, fuente=t,
               formula="=IF(ISNA(VLOOKUP(C57,TOTALES!A:B,2,0)+I55),0,VLOOKUP(C57,TOTALES!A:B,2,0)+I55)+G78+G65",
-              nota="I55, G78 y G65 son captura manual (rechazos PMPD1322); cuentan como vacias."),
+              nota="I55 y G78 son captura manual; G65 = debe HA22 de la cuenta 196095001830."),
         _fila(58, "299095302", "017-CANJE RECIBIDO TARJETA CREDITO PAGOS", credito=g58, fuente=t,
               formula="=IF(ISNA(VLOOKUP(C58,TOTALES!A:B,2,0)),0,VLOOKUP(C58,TOTALES!A:B,2,0))"),
         _fila(59, "299095302", "017-CANJE RECIBIDO TARJETA CREDITO REVERSION VENTAS 26 VLR. TOTAL", credito=g59,
@@ -526,6 +531,9 @@ def _bloque_canje_recibido(canje: Sequence[Mapping] | None, carta_cargo: dict,
               formula="=IF(ISNA(VLOOKUP(C61,TOTALES!A:B,2,0)),0,VLOOKUP(C61,TOTALES!A:B,2,0))"),
         _fila(62, "299095302", "017-CANJE RECIBIDO TC REVERSION PAGOS 24", debito=f62, fuente=t,
               formula="=IF(ISNA(VLOOKUP(C62,TOTALES!A:B,2,0)),0,VLOOKUP(C62,TOTALES!A:B,2,0))"),
+        _fila(65, "196095001830", "017-RECH CJE RECIBIDO NAL TC PMPD1322", credito=g65, fuente="HA22",
+              formula="SUM(HA22 debe) cuenta 196095001830 centro 17",
+              nota="Cuadre credibanco 131126: rechazos PMPD1322 'como esta en cta 830'."),
         _fila(66, "299095301", "017-CANJE RECIBIDO TARJETA DEBITO", debito=c2("017-CANJE RECIBIDO TARJETA DEBITO"),
               credito=f84, fuente=t, formula="F=VLOOKUP(C66,TOTALES!A:B,2,0) (0 si #N/A); G=+F84"),
         _fila(67, "299095301", "017-CANJE RECIBIDO TARJETA DEBITO REVERSIONES",
@@ -752,7 +760,7 @@ def construir_plantilla_maestra(*, carta: Sequence[Mapping] | None, canje: Seque
                                 cmi_ha22: Decimal | None = None) -> dict:
     """Cada fuente en None significa insumo no procesado para la jornada."""
     manual, electronico, carta_cargo = _bloques_carta(carta)
-    recibido, controles_recibido = _bloque_canje_recibido(canje, carta_cargo, l8, cmi_ha22)
+    recibido, controles_recibido = _bloque_canje_recibido(canje, carta_cargo, l8, cmi_ha22, movimientos_host)
     depositos, contabilidad = _bloque_depositos(depo, movimientos_host)
     bloques = [manual, electronico, recibido, depositos]
 

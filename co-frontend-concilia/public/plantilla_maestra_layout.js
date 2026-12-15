@@ -4,6 +4,9 @@
 // va en blanco como en el Excel. En la hoja, las filas 198/199/201 son valores
 // pegados: aqui se recalculan con el rango equivalente (198 = SUM(126:197),
 // 199 = 198 + SUM(118:125), 201 = SUM(4:197)) y 202 = F201 - G201.
+// Bloques y subtotales como en "Cuadre credibanco 131126.xlsx": filas con
+// "clave" (sin numero de fila, no entran en la carga masiva) = subtotal de
+// bloque; F{CLAVE} en una formula referencia ese subtotal.
 // REFE: en la hoja casi todas las filas llevan la FECHA de E2 (DDMMAA); se
 // guarda el prefijo que va antes de la fecha (refe_prefijo, "" si es solo la
 // fecha) para armarla con la fecha de la jornada. refe_fija = valor del Excel
@@ -35,7 +38,7 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "tipo": "linea",
       "cuenta": "196095001035",
       "concepto": "017- VR. COMPENSACION BBVA",
-      "refe_fija": "170703",
+      "refe_17mmdd": true,
       "nota": "Se extrae de 3270 HA26: columna F = crédito (h) y columna G = débito (D) del concepto Credibanco."
     },
     {
@@ -290,6 +293,15 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "refe_prefijo": ""
     },
     {
+      "clave": "TOT_MANUAL",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "CUADRE CANJE MANUAL",
+      "fF": "=SUM(F6:F41)",
+      "fG": "=SUM(G6:G41)",
+      "detalle": "Suma filas 6 a 41 (las filas 4 y 5 de compensación van aparte en el total)"
+    },
+    {
       "fila": 42,
       "tipo": "linea",
       "cuenta": "196095001221",
@@ -387,6 +399,15 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "cuenta": "519095067",
       "concepto": "017- VR. COBRO (DOC DEP )FOTOCO DEP. ELECTR.",
       "refe_prefijo": ""
+    },
+    {
+      "clave": "TOT_ELECTRONICO",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "CUADRE CANJE ELECTRONICO",
+      "fF": "=SUM(F42:F54)",
+      "fG": "=SUM(G42:G54)",
+      "detalle": "Suma filas 42 a 54"
     },
     {
       "fila": 55,
@@ -687,6 +708,28 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "refe_prefijo": ""
     },
     {
+      "clave": "TOT_RECIBIDO",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "TOTAL CANJE RECIBIDO",
+      "fF": "=SUM(F55:F95)",
+      "fG": "=SUM(G55:G95)",
+      "detalle": "Suma filas 55 a 95"
+    },
+    {
+      "clave": "TOT_NACIONAL",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "TOTAL CANJE NACIONAL",
+      "fF": "=+F{TOT_RECIBIDO}+F{TOT_ELECTRONICO}+F{TOT_MANUAL}",
+      "fG": "=+G{TOT_RECIBIDO}+G{TOT_ELECTRONICO}+G{TOT_MANUAL}",
+      "detalle": "Canje manual + canje electrónico + canje recibido"
+    },
+    {
+      "tipo": "encabezado",
+      "concepto": "CUADRE CANJE DEPOSITOS"
+    },
+    {
       "fila": 96,
       "tipo": "linea",
       "cuenta": "196095001838",
@@ -807,7 +850,7 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "tipo": "linea",
       "cuenta": "196095001918",
       "concepto": "017-VR. COMISIONES ADQ EN ATMs BBV  $3.088",
-      "refe_fija": "20726"
+      "refe_dia_anterior": true
     },
     {
       "fila": 113,
@@ -840,6 +883,19 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "concepto": "017-VR. COMISIONES ADQ EN ATMs BBV  $3.088",
       "nit": "33",
       "refe_prefijo": ""
+    },
+    {
+      "clave": "TOT_DEPOSITOS",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "TOTAL DEPOSITOS ELECTRONICOS",
+      "fF": "=SUM(F96:F117)",
+      "fG": "=SUM(G96:G117)",
+      "detalle": "Suma filas 96 a 117"
+    },
+    {
+      "tipo": "encabezado",
+      "concepto": "CUADRE CANJE INTERNACIONAL"
     },
     {
       "fila": 118,
@@ -897,6 +953,15 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "concepto": "017-VISA REPRESENTACIONES BIN 454100",
       "nit": "86",
       "refe_prefijo": ""
+    },
+    {
+      "clave": "TOT_INT_ENVIADO",
+      "tipo": "subtotal",
+      "bloque": true,
+      "concepto": "TOTAL CANJE INTERNAL ENVIADO",
+      "fF": "=SUM(F118:F125)",
+      "fG": "=SUM(G118:G125)",
+      "detalle": "Suma filas 118 a 125"
     },
     {
       "fila": 126,
@@ -1387,7 +1452,7 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "tipo": "linea",
       "cuenta": "196095001035",
       "concepto": "017- VR. TARJETA DEBIT EN EL EXTERIOR-404279                           (BAI 183 BINES DB)",
-      "refe_fija": "260703"
+      "refe_26mmdd": true
     },
     {
       "fila": 192,
@@ -1434,6 +1499,8 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
     {
       "fila": 198,
       "tipo": "subtotal",
+      "bloque": true,
+      "detalle": "Suma filas 126 a 197",
       "concepto": "TOTAL CANJE INTERNAL RECIBIDO",
       "fF": "=SUM(F126:F197)",
       "fG": "=SUM(G126:G197)"
@@ -1442,15 +1509,18 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "fila": 199,
       "tipo": "subtotal",
       "concepto": "TOTAL CANJE INTERNAL ENVIADO Y RECIBIDO",
-      "fF": "=+F198+SUM(F118:F125)",
-      "fG": "=+G198+SUM(G118:G125)"
+      "fF": "=+F198+F{TOT_INT_ENVIADO}",
+      "fG": "=+G198+G{TOT_INT_ENVIADO}",
+      "bloque": true,
+      "detalle": "Internacional recibido + internacional enviado"
     },
     {
       "fila": 201,
       "tipo": "total",
       "concepto": "TOTAL",
-      "fF": "=SUM(F4:F197)",
-      "fG": "=SUM(G4:G197)"
+      "fF": "=+F199+F{TOT_DEPOSITOS}+F{TOT_NACIONAL}+F4+F5",
+      "fG": "=+G199+G{TOT_DEPOSITOS}+G{TOT_NACIONAL}+G4+G5",
+      "detalle": "Internacional + depósitos + nacional + filas 4 y 5 (= suma de las filas 4 a 197)"
     },
     {
       "fila": 202,

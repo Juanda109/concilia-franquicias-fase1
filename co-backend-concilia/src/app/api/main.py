@@ -29,6 +29,7 @@ from app.repositories.cierre_credibanco import CierreCredibancoRepository
 from app.repositories.cierre_redeban import CierreRedebanRepository
 from app.repositories.conciliacion_visa import ConciliacionVisaRepository
 from app.core.conciliacion_visa import CapturaInvalida
+from app.repositories.plantilla_captura import CapturaPlantillaInvalida, PlantillaCapturaRepository
 from pydantic import BaseModel, Field
 from app.clients import minio_client
 from app.clients.parseo_client import parsear
@@ -193,6 +194,32 @@ def capturar_visa(id_jornada:int,captura:CapturaVisa,request:Request):
         if not existe: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
     with connection() as c:
         return ConciliacionVisaRepository(c).ejecutar(id_jornada)
+
+class CapturaPlantilla(BaseModel):
+    # Claves "<fila><D|C>" de la hoja VISA (p. ej. "4C"); valores como texto. null borra.
+    valores:dict[str,str|None]
+    observacion:str|None=Field(default=None,max_length=500)
+
+@app.get('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
+def plantilla_capturas(id_jornada:int):
+    """Valores digitados en la Plantilla Maestra para filas sin fuente automatica."""
+    with connection() as c:
+        resultado=PlantillaCapturaRepository(c).listar(id_jornada)
+        if resultado is None: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
+        return resultado
+
+@app.post('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
+def capturar_plantilla(id_jornada:int,captura:CapturaPlantilla,request:Request):
+    """Guarda debito/credito digitados; cada cambio es una version nueva."""
+    with connection() as c:
+        try:
+            existe=PlantillaCapturaRepository(c).guardar(
+                id_jornada,captura.valores,request.state.usuario,captura.observacion)
+        except CapturaPlantillaInvalida as e:
+            raise HTTPException(422,str(e))
+        if not existe: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
+    with connection() as c:
+        return PlantillaCapturaRepository(c).listar(id_jornada)
 
 @app.get('/api/v1/archivos/{id_archivo}/errores')
 def archivo_errores(id_archivo:int):

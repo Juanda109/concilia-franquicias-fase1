@@ -227,7 +227,7 @@ def test_totales_a_favor_con_control_0_no_entra_en_g38_y_avisa():
 def test_filas_de_captura_manual_se_listan_aparte():
     r = plantilla()
     manuales = {m["fila"] for m in bloque(r, "TOTAL_CANJE_RECIBIDO")["filas_captura_manual"]}
-    assert {63, 64, 65, 76, 77, 78, 86, 88, 91} == manuales
+    assert {63, 64, 76, 77, 78, 86, 88, 91} == manuales
 
 
 # ---------------------------------------------- CAI 160 A y comision ATM
@@ -304,3 +304,17 @@ def test_cmi_sale_del_ha22_y_se_resta_de_imputables_banco():
     assert fila(sin_ha22, "TOTAL_CANJE_RECIBIDO", 90)["estado"] == "INSUMO_HA22_FALTANTE"
     sin_cmi = plantilla(canje=canje, cmi_ha22=Decimal("0"))
     assert fila(sin_cmi, "TOTAL_CANJE_RECIBIDO", 92)["debito"] == "12027649"
+
+
+def test_g65_rechazos_pmpd1322_sale_de_la_cuenta_830_y_suma_en_f57():
+    # Cuadre credibanco 131126: rechazos PMPD1322 "como esta en cta 830"; el
+    # 10-12-2026 el debe HA22 de la 196095001830 fue 2.907.810 (= G63 real).
+    canje = [dict(cuenta="017-CANJE RECIBIDO TARJETA CREDITO", total_intercambio="1000", total_valor="1000",
+                  nulos_interc=0, nulos_total=0)]
+    host = [dict(cuenta="196095001830", centro="0017", fuente="HA22", debe="2907810", haber="25844.16", estado=HOST_OK)]
+    r = plantilla(canje=canje, movimientos_host=host)
+    assert fila(r, "TOTAL_CANJE_RECIBIDO", 65)["credito"] == "2907810"
+    assert fila(r, "TOTAL_CANJE_RECIBIDO", 57)["debito"] == "2908810"
+    sin_host = plantilla(canje=canje)
+    assert fila(sin_host, "TOTAL_CANJE_RECIBIDO", 57)["debito"] == "1000"
+    assert fila(sin_host, "TOTAL_CANJE_RECIBIDO", 65)["estado"] == "CELDA_MANUAL_VACIA"
