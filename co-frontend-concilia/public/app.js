@@ -1493,7 +1493,7 @@ function seccionPlantillaCuenta(f) {
     const conValor = x.fuente != null;
     const estado = conValor
       ? (x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula))
-      : '<span class="tag info">Sin fuente automática</span>';
+      : x.sinDevolucion ? TAG_SIN_DEVOLUCION : '<span class="tag info">Sin fuente automática</span>';
     const origen = [x.notaMotor, x.formula, x.nota].filter(Boolean).map(esc).join('<br>');
     const sel = x.fila === f.plantillaFila ? ' style="background:#fff8e1"' : '';
     return `<tr${sel}><td class="num">${x.fila}</td><td>${esc(x.concepto)}</td><td class="num">${conValor ? money(x.debito) : '—'}</td>
@@ -2056,6 +2056,11 @@ function evaluarFormulaPlantilla(formula, valores) {
 const FILA_CAPTURA_MIN = 4;
 const FILA_CAPTURA_MAX = 29;
 
+// Devolución ventas (filas 16-23): la Carta (CAI 160 A, código 16) llena una fila
+// por BIN con envío. Si ya se leyó, las filas sobrantes no tienen nada por digitar.
+const CUENTA_DEVOLUCION_VENTAS = '196095001859';
+const TAG_SIN_DEVOLUCION = '<span class="tag info" title="La Carta (CAI 160 A, código 16) no trae más BIN con devolución de ventas: no hay nada por digitar.">Sin devolución</span>';
+
 function construirPlantillaExcel(p, vd) {
   const layout = PLANTILLA_MAESTRA_LAYOUT.filas;
   const { porFila, sinUbicar } = ubicarFilasMotor(p, layout);
@@ -2063,6 +2068,8 @@ function construirPlantillaExcel(p, vd) {
   const f5 = (vd?.liquidacion?.celdas || {}).F5;
   const filaRechazos = layout.find((x) => x.tipo === 'linea' && x.cuenta === CUENTA_RECHAZOS_PLANTILLA
     && normConceptoPlantilla(x.concepto) === CONCEPTO_RECHAZOS_PLANTILLA)?.fila;
+  const deCai160 = [...porFila.values()].filter((m) => m.fuente === 'CAI160');
+  const cai160Leida = deCai160.length > 0 && deCai160.every((m) => m.estado === 'CALCULADO');
   const filas = [];
   for (const x of layout) {
     const fila = { ...x };
@@ -2077,9 +2084,11 @@ function construirPlantillaExcel(p, vd) {
       if (fila.fuente == null && x.fila >= FILA_CAPTURA_MIN && x.fila <= FILA_CAPTURA_MAX) {
         // Sin fuente automática y dentro de "CUADRE CANJE ENVIADO" (filas 4-29):
         // se digita en pantalla (débito y/o crédito). Fuera de ese bloque no.
-        fila.capturable = true;
         const capD = capturasPlantilla.get(`${x.fila}D`);
         const capC = capturasPlantilla.get(`${x.fila}C`);
+        // Si ya había algo digitado se sigue mostrando, para poder borrarlo.
+        fila.sinDevolucion = cai160Leida && x.cuenta === CUENTA_DEVOLUCION_VENTAS && !capD && !capC;
+        fila.capturable = !fila.sinDevolucion;
         if (capD || capC) {
           Object.assign(fila, { debito: capD?.valor ?? null, credito: capC?.valor ?? null, fuente: 'MANUAL',
             estado: 'CAPTURA_MANUAL', captura: { D: capD, C: capC } });
@@ -2157,7 +2166,7 @@ function filaPlantillaExcelHtml(f, ctx) {
     ? tagG65(f.g65)
     : conValor
       ? (f.fuente === 'VISA' ? tagVisa(f.estado) : tagPlantilla(f.estado, f.notaMotor ? `${f.notaMotor} · ${f.formula || ''}` : f.formula))
-      : `<span class="tag info" title="La analista la diligencia en el Excel; el sistema todavía no tiene la fuente.">Sin fuente automática</span>`;
+      : f.sinDevolucion ? TAG_SIN_DEVOLUCION : `<span class="tag info" title="La analista la diligencia en el Excel; el sistema todavía no tiene la fuente.">Sin fuente automática</span>`;
   const cuenta = f.cuenta
     ? `<a href="#" onclick="abrirDetallePlantilla(${Number(f.fila)});return false;" title="Ver detalle de la cuenta">${esc(f.cuenta)}</a>`
     : '';
