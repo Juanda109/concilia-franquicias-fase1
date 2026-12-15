@@ -12,6 +12,7 @@ from typing import Iterator
 
 from app.agente import herramientas, motor_openai
 from app.agente.enmascarar import enmascarar
+from app.repositories.agente_consumo import Consumo, registrar
 
 logger = logging.getLogger(__name__)
 
@@ -53,14 +54,18 @@ def preparar_mensajes(mensajes: list[dict], fecha_pantalla: str | None) -> list[
 
 def conversar(mensajes: list[dict], usuario: str) -> Iterator[dict]:
     """Eventos {tipo: texto|estado|fin|error}; el ultimo siempre es fin o error."""
+    consumo = Consumo()
     try:
         if PROVEEDOR == "openai":
             yield from motor_openai.ciclo(motor_openai.cliente_openai(), MODELO, _INSTRUCCIONES, mensajes,
-                                          usuario, MAX_VUELTAS)
+                                          consumo, MAX_VUELTAS)
         else:
-            yield from _ciclo(_cliente(), mensajes, usuario)
+            yield from _ciclo(_cliente(), mensajes, consumo)
     except Exception as exc:
         yield {"tipo": "error", "mensaje": _mensaje_error(exc)}
+    finally:
+        # Tambien si el usuario detiene la respuesta: lo ya gastado cuenta.
+        registrar(consumo, usuario, PROVEEDOR, MODELO)
 
 
 def _mensaje_error(exc: Exception) -> str:
@@ -87,10 +92,8 @@ def _mensaje_error(exc: Exception) -> str:
     return "Ocurrió un error al responder. Intenta de nuevo."
 
 
-def _ciclo(cliente, mensajes: list[dict], usuario: str) -> Iterator[dict]:
+def _ciclo(cliente, mensajes: list[dict], consumo: Consumo) -> Iterator[dict]:
     mensajes = list(mensajes)
-    usadas: list[str] = []
-    entrada = salida = 0
     hubo_texto = False
     final = {"tipo": "error", "mensaje": "La pregunta requirió demasiadas consultas. Divídela en partes."}
     for _ in range(MAX_VUELTAS):
@@ -112,8 +115,8 @@ def _ciclo(cliente, mensajes: list[dict], usuario: str) -> Iterator[dict]:
                 separar, hubo_texto = False, True
             r = stream.get_final_message()
         u = r.usage
-        entrada += u.input_tokens + (u.cache_read_input_tokens or 0) + (u.cache_creation_input_tokens or 0)
-        salida += u.output_tokens
+        cache = u.cache_read_input_tokens or 0
+        consumo.sumar(u.input_tokens + cache + (u.cache_creation_input_tokens or 0), cache, u.output_tokens)
         if r.stop_reason != "tool_use":
             final = {"refusal": {"tipo": "error", "mensaje": "El modelo no puede responder esa pregunta. "
                                                              "Intenta formularla distinto."},
@@ -127,12 +130,10 @@ def _ciclo(cliente, mensajes: list[dict], usuario: str) -> Iterator[dict]:
         for b in r.content:
             if b.type != "tool_use":
                 continue
-            usadas.append(b.name)
+            consumo.herramientas.append(b.name)
             yield {"tipo": "estado", "texto": f"{herramientas.HERRAMIENTAS[b.name][2]}…"
                    if b.name in herramientas.HERRAMIENTAS else "Consultando…"}
             texto, es_error = herramientas.ejecutar(b.name, dict(b.input))
             resultados.append({"type": "tool_result", "tool_use_id": b.id, "content": texto, "is_error": es_error})
         mensajes.append({"role": "user", "content": resultados})
-    logger.info("Agente IA: usuario=%s herramientas=%s tokens_entrada=%d tokens_salida=%d",
-                usuario, ",".join(usadas) or "-", entrada, salida)
     yield final

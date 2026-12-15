@@ -7,6 +7,7 @@ import os
 from typing import Iterator
 
 from app.agente import herramientas
+from app.repositories.agente_consumo import Consumo
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,9 @@ def _ejecutar(nombre: str, argumentos: str) -> str:
     return f"Error: {texto}" if es_error else texto
 
 
-def ciclo(cliente, modelo: str, instrucciones: str, mensajes: list[dict], usuario: str,
+def ciclo(cliente, modelo: str, instrucciones: str, mensajes: list[dict], consumo: Consumo,
           max_vueltas: int) -> Iterator[dict]:
     items = _entrada(mensajes)
-    usadas: list[str] = []
-    entrada = salida = 0
     hubo_texto = False
     final = {"tipo": "error", "mensaje": "La pregunta requirió demasiadas consultas. Divídela en partes."}
     for _ in range(max_vueltas):
@@ -58,13 +57,13 @@ def ciclo(cliente, modelo: str, instrucciones: str, mensajes: list[dict], usuari
                     separar, hubo_texto = False, True
                 elif ev.type in ("response.completed", "response.incomplete", "response.failed"):
                     r = ev.response
+        if r is not None and r.usage:
+            detalle = getattr(r.usage, "input_tokens_details", None)
+            consumo.sumar(r.usage.input_tokens, getattr(detalle, "cached_tokens", None) or 0, r.usage.output_tokens)
         if r is None or r.status == "failed":
             logger.error("Agente IA: respuesta fallida (%s)", getattr(getattr(r, "error", None), "code", None))
             final = {"tipo": "error", "mensaje": "El servicio de IA no pudo responder. Intenta de nuevo."}
             break
-        if r.usage:
-            entrada += r.usage.input_tokens
-            salida += r.usage.output_tokens
         if r.status == "incomplete":
             filtrada = getattr(r.incomplete_details, "reason", None) == "content_filter"
             final = {"tipo": "error", "mensaje": (
@@ -85,11 +84,9 @@ def ciclo(cliente, modelo: str, instrucciones: str, mensajes: list[dict], usuari
         items += [{"type": "function_call", "call_id": b.call_id, "name": b.name, "arguments": b.arguments}
                   for b in llamadas]
         for b in llamadas:
-            usadas.append(b.name)
+            consumo.herramientas.append(b.name)
             yield {"tipo": "estado", "texto": f"{herramientas.HERRAMIENTAS[b.name][2]}…"
                    if b.name in herramientas.HERRAMIENTAS else "Consultando…"}
             items.append({"type": "function_call_output", "call_id": b.call_id,
                           "output": _ejecutar(b.name, b.arguments)})
-    logger.info("Agente IA: usuario=%s herramientas=%s tokens_entrada=%d tokens_salida=%d",
-                usuario, ",".join(usadas) or "-", entrada, salida)
     yield final

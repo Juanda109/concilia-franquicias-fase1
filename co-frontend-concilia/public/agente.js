@@ -183,6 +183,7 @@ async function preguntarAgente(pregunta) {
     el('chatEnviar').hidden = false;
     el('chatDetener').hidden = true;
   }
+  if (!el('consumoPanel').hidden) void consumoCargar();
   if (historial !== chatHistorial) return;
   el('chatEstado').textContent = control.signal.aborted ? 'Respuesta detenida.' : '';
   if (error) chatBurbuja('error', error);
@@ -198,6 +199,74 @@ function chatEnviarFormulario() {
   caja.value = '';
   void preguntarAgente(texto);
 }
+
+// --- Consumo de tokens ---
+const nTokens = (v) => Number(v).toLocaleString('es-CO');
+const fechaCorta = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+let consumoPedido = 0; // solo se pinta la última solicitud
+
+function consumoHtml(d) {
+  const t = d.total;
+  if (!t.respuestas) return '<p class="muted">No hay consumo registrado en este periodo.</p>';
+  const tarjeta = (titulo, valor, nota) => `<div class="kpi"><small>${titulo}</small><strong>${nTokens(valor)}</strong><span class="muted">${nota}</span></div>`;
+  const maximo = Math.max(...d.porDia.map((x) => x.total));
+  const filas = (lista, nombre) => lista.map((x) => `<tr><td>${esc(nombre(x))}</td>${['respuestas', 'entrada', 'cache', 'salida', 'total']
+    .map((k) => `<td class="num">${nTokens(x[k])}</td>`).join('')}</tr>`).join('');
+  const tabla = (titulo, cuerpo) => `<div class="consumoTabla"><table><thead><tr><th>${titulo}</th><th class="num">Respuestas</th><th class="num">Entrada</th><th class="num">De ella, en caché</th><th class="num">Salida</th><th class="num">Total</th></tr></thead><tbody>${cuerpo}</tbody></table></div>`;
+  const grafico = d.porDia.length < 2 ? '' : `
+    <h4>Tokens por día</h4>
+    <div class="consumoGrafico"><span class="consumoMax">${nTokens(maximo)}</span>
+      <div class="consumoBarras">${d.porDia.map((x) => {
+    const texto = `${fechaCorta(x.fecha)}: ${nTokens(x.total)} tokens, ${nTokens(x.respuestas)} respuestas`;
+    return `<div class="consumoDia" data-texto="${esc(texto)}"><i style="height:${x.total ? Math.max(2, (x.total / maximo) * 100) : 0}%"></i></div>`;
+  }).join('')}</div>
+      <div class="consumoEje"><span>${fechaCorta(d.porDia[0].fecha)}</span><span id="consumoLectura"></span><span>${fechaCorta(d.porDia.at(-1).fecha)}</span></div>
+    </div>`;
+  return `<div class="kpis">
+      ${tarjeta('Total de tokens', t.total, 'entrada + salida')}
+      ${tarjeta('Entrada', t.entrada, `${nTokens(t.cache)} en caché`)}
+      ${tarjeta('Salida', t.salida, 'lo que escribe el modelo')}
+      ${tarjeta('Respuestas', t.respuestas, `${nTokens(Math.round(t.total / t.respuestas))} tokens en promedio`)}
+    </div>${grafico}
+    <h4>Por modelo</h4>${tabla('Modelo', filas(d.porModelo, (x) => x.modelo))}
+    ${d.porDia.length < 2 ? '' : `<details><summary>Ver la tabla por día</summary>${tabla('Día', filas(d.porDia.filter((x) => x.respuestas).reverse(), (x) => x.fecha.split('-').reverse().join('/')))}</details>`}
+    <p class="chatNota">Incluye a todos los usuarios. Una respuesta detenida puede contar menos tokens de los que cobra el proveedor.</p>`;
+}
+
+async function consumoCargar() {
+  const pedido = ++consumoPedido;
+  const abierto = el('consumoContenido').querySelector('details')?.open;
+  let html;
+  try {
+    const r = await apiFetch(`${API}/agente/consumo?dias=${el('consumoDias').value}`);
+    if (r.ok) html = consumoHtml(await r.json());
+    else {
+      const { detail } = await r.json().catch(() => ({}));
+      html = `<p class="muted">${detail === 'CONSUMO_SIN_TABLA'
+        ? 'Aún no se guarda el consumo en este ambiente: falta aplicar la migración V62 en la base de datos.'
+        : `No se pudo consultar el consumo (HTTP ${r.status}).`}</p>`;
+    }
+  } catch {
+    html = '<p class="muted">No se pudo consultar el consumo. Revisa la conexión.</p>';
+  }
+  if (pedido !== consumoPedido) return;
+  el('consumoContenido').innerHTML = html;
+  const detalle = el('consumoContenido').querySelector('details');
+  if (detalle && abierto) detalle.open = true;
+}
+
+el('consumoAbrir').addEventListener('click', () => {
+  const panel = el('consumoPanel');
+  panel.hidden = !panel.hidden;
+  el('consumoAbrir').setAttribute('aria-expanded', String(!panel.hidden));
+  el('consumoAbrir').textContent = panel.hidden ? 'Ver consumo de tokens' : 'Ocultar consumo';
+  if (!panel.hidden) void consumoCargar();
+});
+el('consumoDias').addEventListener('change', () => void consumoCargar());
+el('consumoContenido').addEventListener('mouseover', (e) => {
+  const lectura = el('consumoLectura');
+  if (lectura) lectura.textContent = e.target.closest('.consumoDia')?.dataset.texto ?? '';
+});
 
 el('chatForm').addEventListener('submit', (e) => { e.preventDefault(); chatEnviarFormulario(); });
 el('chatTexto').addEventListener('keydown', (e) => {

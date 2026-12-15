@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.agente import consultas, herramientas, motor, resumen
+from app.repositories import agente_consumo
 from app.agente.consultas import ConsultaInsumo, construir_sql
 from app.agente.enmascarar import enmascarar, limpiar
 
@@ -139,6 +140,14 @@ def _instalar(monkeypatch, funcion):
 
 
 # ---- Ciclo ----
+@pytest.fixture(autouse=True)
+def consumos(monkeypatch):
+    """Ninguna prueba escribe en la base: guarda aqui lo que se registraria."""
+    lista = []
+    monkeypatch.setattr(motor, "registrar", lambda *a: lista.append(a))
+    return lista
+
+
 class _Stream:
     def __init__(self, respuesta, trozos):
         self.r, self.text_stream = respuesta, trozos
@@ -301,3 +310,32 @@ def test_openai_necesita_clave_y_modelo(monkeypatch):
     assert not motor.configurado()
     monkeypatch.setattr(motor, "MODELO", "modelo-x")
     assert motor.configurado()
+
+
+# ---- Consumo de tokens ----
+def test_consumo_suma_todas_las_vueltas_con_los_dos_proveedores(monkeypatch, consumos):
+    _instalar(monkeypatch, lambda c, e: {})
+    _conversar(monkeypatch, _Cliente(_turno("tool_use", _pedir()), _turno("end_turn", _texto("Listo"))))
+    _conversar_openai(monkeypatch, _openai("completed", _llamada("a")), _openai("completed", _msj("Listo")))
+    assert [(c.entrada, c.salida, c.herramientas, u, p) for c, u, p, _ in consumos] == [
+        (2, 2, ["estado_insumos"], "u1", "anthropic"), (2, 2, ["estado_insumos"], "u1", "openai")]
+
+
+def test_consumo_se_registra_si_el_usuario_detiene_la_respuesta(monkeypatch, consumos):
+    _instalar(monkeypatch, lambda c, e: {})
+    monkeypatch.setattr(motor, "PROVEEDOR", "anthropic")
+    monkeypatch.setattr(motor, "_cliente", lambda: _Cliente(_turno("tool_use", _pedir())))
+    eventos = motor.conversar([{"role": "user", "content": "hola"}], "u1")
+    assert next(eventos)["tipo"] == "estado"
+    eventos.close()
+    assert [c.entrada for c, *_ in consumos] == [1]
+
+
+def test_si_falla_la_base_el_registro_no_rompe_el_chat(monkeypatch):
+    def sin_base():
+        raise RuntimeError("sin base")
+
+    monkeypatch.setattr(agente_consumo, "connection", sin_base)
+    consumo = agente_consumo.Consumo()
+    consumo.sumar(10, 4, 2)
+    agente_consumo.registrar(consumo, "u1", "openai", "m")

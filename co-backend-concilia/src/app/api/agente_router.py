@@ -5,11 +5,14 @@ import threading
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from psycopg.errors import UndefinedTable
 from pydantic import BaseModel, Field
 
 from app.agente import motor
+from app.repositories import agente_consumo
+from app.repositories.database import connection
 
 router = APIRouter(prefix="/api/v1/agente")
 
@@ -31,6 +34,16 @@ class Conversacion(BaseModel):
 @router.get("/estado")
 def estado():
     return {"configurado": motor.configurado()}
+
+
+@router.get("/consumo")
+def consumo(dias: int = Query(default=30, ge=1, le=90)):
+    """Tokens gastados por el agente en los ultimos dias. No identifica usuarios."""
+    try:
+        with connection() as c:
+            return agente_consumo.resumen(c, dias)
+    except UndefinedTable:
+        raise HTTPException(503, "CONSUMO_SIN_TABLA") from None
 
 
 @router.post("/chat")
