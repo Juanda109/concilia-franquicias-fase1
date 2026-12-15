@@ -2298,7 +2298,8 @@ function asignarBloquesPlantilla(filas) {
 }
 
 function filaPlantillaConBloqueHtml(f, ctx) {
-  const html = filaPlantillaExcelHtml(f, ctx);
+  let html = filaPlantillaExcelHtml(f, ctx);
+  if (f.tipo === 'linea') html = html.replace(/^<tr/, `<tr data-cuenta="${esc(f.cuenta || '')}"`);
   if (!f.bloqueDe) return html;
   const oculto = bloquesPlantillaAbiertos.has(f.bloqueDe) ? '0' : '1';
   return html.replace(/^<tr/, `<tr data-bloque="${esc(f.bloqueDe)}" data-oculto="${oculto}"`);
@@ -2318,6 +2319,35 @@ function toggleBloquePlantilla(clave, abrir) {
 function toggleTodosBloquesPlantilla(abrir) {
   document.querySelectorAll('#tablaPlantillaMaestra button[data-toggle-bloque]')
     .forEach((b) => toggleBloquePlantilla(b.dataset.toggleBloque, abrir));
+}
+
+// Buscador por número de cuenta: muestra solo las líneas que coinciden, aunque su
+// bloque esté colapsado. Solo oculta filas: los totales y lo digitado no cambian.
+let filtroCuentaPlantilla = '';
+
+function filtrarPlantillaPorCuenta(texto) {
+  filtroCuentaPlantilla = String(texto || '');
+  const tabla = el('tablaPlantillaMaestra');
+  if (!tabla) return;
+  const activo = filtroCuentaPlantilla.trim() !== '';
+  const buscado = filtroCuentaPlantilla.replace(/[\s.\-]/g, ''); // cuenta pegada con espacios o puntos
+  let n = 0;
+  tabla.querySelectorAll('tbody tr').forEach((tr) => {
+    const coincide = activo && buscado !== '' && (tr.dataset.cuenta || '').includes(buscado);
+    tr.toggleAttribute('data-coincide', coincide);
+    if (coincide) n += 1;
+  });
+  tabla.toggleAttribute('data-filtrando', activo);
+  const info = el('plantillaCuentaInfo');
+  if (info) info.textContent = !activo ? '' : n ? `${n} ${n === 1 ? 'fila' : 'filas'}` : 'Ninguna fila tiene esa cuenta.';
+  const limpiar = el('plantillaCuentaLimpiar');
+  if (limpiar) limpiar.hidden = !activo;
+}
+
+function limpiarFiltroCuentaPlantilla() {
+  const inp = el('plantillaCuentaQ');
+  if (inp) { inp.value = ''; inp.focus(); }
+  filtrarPlantillaPorCuenta('');
 }
 
 function togglePlantillaCargaMasiva() {
@@ -2361,7 +2391,12 @@ function renderPaginaPlantillaMaestra(cont) {
     <p class="friendlyNote">Misma hoja VISA que se sube por carga masiva: filas 4 a 197 en el mismo orden, con CUENTA, CONCEPTO, NIT, REFE (fecha de la jornada en DDMMAA), DEBITO y CREDITO, y las columnas de carga masiva H-N y P-R con las fórmulas de la hoja (Valor M = Débito − Crédito). Los valores que el sistema ya calcula (Carta de Compensación, TOTALES CAET/CANT, td cuadre DEPO + HA22 y la compensación VISA) se ubican por cuenta y concepto; en el bloque CUADRE CANJE ENVIADO (filas 4 a 29), las filas sin fuente automática (por ejemplo la fila 4, que sale de la consulta 3270 HA26) se <b>digitan</b> en las casillas de Débito y Crédito y se guardan con el botón; mientras estén vacías cuentan como 0 en los totales. En la hoja las filas 198, 199 y 201 son valores pegados; aquí se recalculan con la fórmula que se ve al lado. Pasa el cursor sobre ⓘ para ver de dónde sale cada fila.</p>
     ${alertasPlantillaHtml(filas)}
     ${avisosPlantillaHtml(p)}
-    <div class="actionbar" style="justify-content:flex-end;gap:.5rem;align-items:center">
+    <div class="actionbar" style="justify-content:flex-end;gap:.5rem;align-items:center;flex-wrap:wrap">
+      <input type="text" id="plantillaCuentaQ" class="search" inputmode="numeric" autocomplete="off" style="flex:0 1 220px"
+        placeholder="Buscar por número de cuenta" aria-label="Buscar por número de cuenta"
+        value="${esc(filtroCuentaPlantilla)}" oninput="filtrarPlantillaPorCuenta(this.value)">
+      <button type="button" class="btn" id="plantillaCuentaLimpiar" onclick="limpiarFiltroCuentaPlantilla()" hidden>Limpiar</button>
+      <small class="muted" id="plantillaCuentaInfo" role="status" aria-live="polite" style="margin-right:auto"></small>
       <small class="muted" id="capturaPlantillaMensaje"></small>
       <button type="button" class="btn primary" onclick="guardarCapturasPlantilla()">Guardar valores digitados</button>
       <button type="button" class="btn" onclick="toggleTodosBloquesPlantilla(true)">Expandir bloques</button>
@@ -2369,10 +2404,12 @@ function renderPaginaPlantillaMaestra(cont) {
       <button type="button" class="btn" onclick="togglePlantillaCargaMasiva()">${cm ? 'Ocultar' : 'Mostrar'} columnas de carga masiva</button>
     </div>
     ${cm ? '' : '<style>#tablaPlantillaMaestra .cm{display:none}</style>'}
-    <style>#tablaPlantillaMaestra tr[data-oculto="1"]{display:none}</style>
+    <style>#tablaPlantillaMaestra tr[data-oculto="1"],#tablaPlantillaMaestra[data-filtrando] tbody tr{display:none}
+      #tablaPlantillaMaestra[data-filtrando] tbody tr[data-coincide]{display:table-row}</style>
     <div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable" id="tablaPlantillaMaestra"><thead><tr>
       <th>Fila</th><th>Cuenta (B)</th><th>Concepto (C)</th><th>NIT (D)</th><th>REFE (E)</th><th>Débito (F)</th><th>Crédito (G)</th>${thCM}<th>Fuente</th><th>Estado</th>
     </tr></thead><tbody>${filas.map((f) => filaPlantillaConBloqueHtml(f, ctx)).join('')}</tbody></table></div></div>`;
+  filtrarPlantillaPorCuenta(filtroCuentaPlantilla);
 }
 
 // ---- Vista "Mastercard · Formato PMD" ----
