@@ -1,25 +1,32 @@
-"""Ciclo del agente: conversa con Claude y ejecuta las herramientas que pida."""
+"""Ciclo del agente: conversa con el modelo y ejecuta las herramientas que pida.
+
+AGENTE_PROVEEDOR elige el servicio: anthropic (por defecto) u openai (motor_openai)."""
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-from app.agente import herramientas
+from app.agente import herramientas, motor_openai
 from app.agente.enmascarar import enmascarar
 
 logger = logging.getLogger(__name__)
 
-MODELO = os.getenv("AGENTE_MODELO") or "claude-opus-5-5"
+PROVEEDOR = (os.getenv("AGENTE_PROVEEDOR") or "anthropic").strip().lower()
+# Con openai no hay modelo por defecto: hay que indicarlo.
+MODELO = os.getenv("AGENTE_MODELO") or ("claude-opus-5-5" if PROVEEDOR == "anthropic" else "")
 MAX_VUELTAS = 12
 _INSTRUCCIONES = Path(__file__).with_name("instrucciones.md").read_text(encoding="utf-8")
 _BOGOTA = timezone(timedelta(hours=-5))
 
 
 def configurado() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY"))
+    if PROVEEDOR == "openai":
+        return bool(os.getenv("OPENAI_API_KEY") and MODELO)
+    return PROVEEDOR == "anthropic" and bool(os.getenv("ANTHROPIC_API_KEY"))
 
 
 def _cliente():
@@ -47,26 +54,35 @@ def preparar_mensajes(mensajes: list[dict], fecha_pantalla: str | None) -> list[
 def conversar(mensajes: list[dict], usuario: str) -> Iterator[dict]:
     """Eventos {tipo: texto|estado|fin|error}; el ultimo siempre es fin o error."""
     try:
-        yield from _ciclo(_cliente(), mensajes, usuario)
+        if PROVEEDOR == "openai":
+            yield from motor_openai.ciclo(motor_openai.cliente_openai(), MODELO, _INSTRUCCIONES, mensajes,
+                                          usuario, MAX_VUELTAS)
+        else:
+            yield from _ciclo(_cliente(), mensajes, usuario)
     except Exception as exc:
         yield {"tipo": "error", "mensaje": _mensaje_error(exc)}
 
 
 def _mensaje_error(exc: Exception) -> str:
     # Sin el texto de la excepcion: puede repetir datos de la conversacion.
-    logger.error("Agente IA: %s (estado %s, solicitud %s)", type(exc).__name__,
-                 getattr(exc, "status_code", None), getattr(exc, "request_id", None))
+    logger.error("Agente IA: %s (estado %s, codigo %s, solicitud %s)", type(exc).__name__,
+                 getattr(exc, "status_code", None), getattr(exc, "code", None), getattr(exc, "request_id", None))
     try:
-        import anthropic
+        # Los dos paquetes usan los mismos nombres de excepcion.
+        sdk = importlib.import_module("openai" if PROVEEDOR == "openai" else "anthropic")
     except ImportError:
         return "El Agente IA no está instalado en este ambiente."
-    if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+    if isinstance(exc, (sdk.AuthenticationError, sdk.PermissionDeniedError)):
         return "El servicio de IA rechazó la credencial configurada. Avisa al administrador."
-    if isinstance(exc, anthropic.RateLimitError):
+    if isinstance(exc, sdk.NotFoundError):
+        return "El modelo configurado no existe o la credencial no tiene acceso a él. Avisa al administrador."
+    if isinstance(exc, sdk.RateLimitError):
+        if getattr(exc, "code", None) == "insufficient_quota":
+            return "La cuenta del servicio de IA no tiene saldo disponible. Avisa al administrador."
         return "El servicio de IA está ocupado. Intenta de nuevo en un minuto."
-    if isinstance(exc, anthropic.APIStatusError):
+    if isinstance(exc, sdk.APIStatusError):
         return "El servicio de IA no pudo responder. Intenta de nuevo."
-    if isinstance(exc, anthropic.APIConnectionError):
+    if isinstance(exc, sdk.APIConnectionError):
         return "No hay conexión con el servicio de IA."
     return "Ocurrió un error al responder. Intenta de nuevo."
 

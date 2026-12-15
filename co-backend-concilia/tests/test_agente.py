@@ -180,6 +180,7 @@ def _texto(t):
 
 
 def _conversar(monkeypatch, cliente):
+    monkeypatch.setattr(motor, "PROVEEDOR", "anthropic")
     monkeypatch.setattr(motor, "_cliente", lambda: cliente)
     return list(motor.conversar([{"role": "user", "content": "hola"}], "u1"))
 
@@ -218,6 +219,7 @@ def test_falla_inesperada_no_muestra_el_detalle(monkeypatch):
     def romper():
         raise RuntimeError("dato interno")
 
+    monkeypatch.setattr(motor, "PROVEEDOR", "anthropic")
     monkeypatch.setattr(motor, "_cliente", romper)
     evento, = motor.conversar([], "u1")
     assert evento["tipo"] == "error" and "dato interno" not in evento["mensaje"]
@@ -228,3 +230,74 @@ def test_preparar_mensajes_empieza_por_usuario_enmascara_y_agrega_contexto():
                                 "2026-11-10")
     assert len(m) == 1 and m[0]["role"] == "user"
     assert "2026-11-10" in m[0]["content"][0]["text"] and "4111111111111111" not in m[0]["content"][1]["text"]
+
+
+# ---- OpenAI ----
+class _FlujoOpenAI(list):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _openai(estado, *salida, motivo=None):
+    r = NS(status=estado, output=list(salida), usage=NS(input_tokens=1, output_tokens=1),
+           incomplete_details=NS(reason=motivo), error=None)
+    deltas = [NS(type="response.output_text.delta", delta=p.text)
+              for b in salida if b.type == "message" for p in b.content if p.type == "output_text"]
+    return _FlujoOpenAI([*deltas, NS(type=f"response.{estado}", response=r)])
+
+
+def _msj(t, tipo="output_text"):
+    return NS(type="message", content=[NS(type=tipo, text=t)])
+
+
+def _llamada(idt, argumentos='{"fecha": "2026-11-10"}'):
+    return NS(type="function_call", call_id=idt, name="estado_insumos", arguments=argumentos)
+
+
+def _conversar_openai(monkeypatch, *turnos):
+    turnos, pedidos = list(turnos), []
+
+    def crear(**kw):
+        pedidos.append(json.loads(json.dumps(kw)))
+        return turnos.pop(0)
+
+    monkeypatch.setattr(motor, "PROVEEDOR", "openai")
+    monkeypatch.setattr(motor, "MODELO", "modelo-x")
+    monkeypatch.setattr(motor.motor_openai, "cliente_openai", lambda: NS(responses=NS(create=crear)))
+    mensajes = motor.preparar_mensajes([{"rol": "usuario", "texto": "hola"}], "2026-11-10")
+    return list(motor.conversar(mensajes, "u1")), pedidos
+
+
+def test_openai_ejecuta_herramientas_y_no_guarda_la_conversacion(monkeypatch):
+    _instalar(monkeypatch, lambda c, e: {"observ": "4111111111111111"})
+    eventos, pedidos = _conversar_openai(
+        monkeypatch, _openai("completed", NS(type="reasoning"), _msj("Reviso."), _llamada("a"), _llamada("b", "{mal")),
+        _openai("completed", _msj("Listo")))
+    assert [e["tipo"] for e in eventos] == ["texto", "estado", "estado", "texto", "fin"]
+    assert "".join(e["texto"] for e in eventos if e["tipo"] == "texto") == "Reviso.\n\nListo"
+    assert pedidos[0]["model"] == "modelo-x" and pedidos[0]["store"] is False
+    assert "2026-11-10" in pedidos[0]["input"][0]["content"]
+    nuevos = pedidos[1]["input"][1:]
+    assert [i.get("type", i.get("role")) for i in nuevos] == [
+        "assistant", "function_call", "function_call", "function_call_output", "function_call_output"]
+    assert [i["call_id"] for i in nuevos[3:]] == ["a", "b"] and nuevos[4]["output"].startswith("Error")
+    assert "4111111111111111" not in json.dumps(pedidos[1])
+
+
+@pytest.mark.parametrize("turno", [
+    _openai("incomplete", motivo="max_output_tokens"), _openai("incomplete", motivo="content_filter"),
+    _openai("failed"), _openai("completed", _msj("no", "refusal")), _FlujoOpenAI()])
+def test_openai_respuesta_rechazada_cortada_o_fallida_avisa(monkeypatch, turno):
+    assert _conversar_openai(monkeypatch, turno)[0][-1]["tipo"] == "error"
+
+
+def test_openai_necesita_clave_y_modelo(monkeypatch):
+    monkeypatch.setattr(motor, "PROVEEDOR", "openai")
+    monkeypatch.setattr(motor, "MODELO", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert not motor.configurado()
+    monkeypatch.setattr(motor, "MODELO", "modelo-x")
+    assert motor.configurado()
