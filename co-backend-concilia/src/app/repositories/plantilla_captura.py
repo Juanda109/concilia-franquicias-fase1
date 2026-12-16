@@ -4,18 +4,21 @@ Para las filas sin fuente automatica (p. ej. la fila 4 "VR. COMPENSACION BBVA",
 que Operaciones toma de la consulta 3270 HA26) la analista digita el debito
 (lado D, columna F) y/o el credito (lado C, columna G). Cada cambio inserta una
 version nueva en CON_PLANTILLA_CAPTURA_MANUAL; se usa la ultima por (fila, lado)
-y VALOR NULL = celda borrada. Nunca se sobrescribe la anterior.
+y VALOR NULL = celda borrada. Nunca se sobrescribe la anterior. El lado R guarda la
+REFE (DDMMAA) de las filas 16-23 cuando el MPLC5434 no permite calcularla.
 """
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 # Solo el bloque "CUADRE CANJE ENVIADO" (filas 4-29 de la hoja) se puede digitar
 # cuando no hay lógica de extracción; el resto de la plantilla es solo calculado.
 FILA_MIN, FILA_MAX = 4, 29
-_RE_CLAVE = re.compile(r"^(\d{1,3})([DC])$")
+FILAS_REFE = range(16, 24)  # devolucion de ventas: REFE = fecha original de la operacion
+_RE_CLAVE = re.compile(r"^(\d{1,3})([DCR])$")
 
 
 class CapturaPlantillaInvalida(ValueError):
@@ -32,8 +35,13 @@ def validar_captura_plantilla(valores: Mapping[str, Any]) -> dict[tuple[int, str
         if not m or not FILA_MIN <= int(m.group(1)) <= FILA_MAX:
             raise CapturaPlantillaInvalida(f"CELDA_NO_CAPTURABLE:{clave}")
         llave = (int(m.group(1)), m.group(2))
+        if llave[1] == "R" and llave[0] not in FILAS_REFE:
+            raise CapturaPlantillaInvalida(f"CELDA_NO_CAPTURABLE:{clave}")
         if valor is None or (isinstance(valor, str) and not valor.strip()):
             salida[llave] = None
+            continue
+        if llave[1] == "R":
+            salida[llave] = _validar_refe(clave, valor)
             continue
         if isinstance(valor, (bool, float)):
             raise CapturaPlantillaInvalida(f"VALOR_INVALIDO:{clave}")  # float pierde precision
@@ -47,6 +55,17 @@ def validar_captura_plantilla(valores: Mapping[str, Any]) -> dict[tuple[int, str
             raise CapturaPlantillaInvalida(f"DEMASIADOS_DECIMALES:{clave}")
         salida[llave] = numero
     return salida
+
+
+def _validar_refe(clave: str, valor: Any) -> Decimal:
+    texto = str(valor).strip()
+    try:
+        if not re.fullmatch(r"\d{5,6}", texto):
+            raise ValueError
+        datetime.strptime(texto.zfill(6), "%d%m%y")
+    except ValueError:
+        raise CapturaPlantillaInvalida(f"REFE_INVALIDA:{clave}") from None
+    return Decimal(texto)
 
 
 class PlantillaCapturaRepository:

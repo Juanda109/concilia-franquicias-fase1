@@ -5,6 +5,7 @@ guarda en cache (vinculos a CARTA del 2026-09-01 y a td cuadre) y exigen los
 mismos resultados que calculo Excel.
 """
 from datetime import date
+from decimal import Decimal
 
 from app.core.plantilla_maestra_credibanco import construir_plantilla_maestra, control_impresion
 
@@ -254,6 +255,26 @@ def test_cai160_llena_pagos_devoluciones_represent_y_reembolso():
     assert fila(r, "CUADRE_CANJE_MANUAL", 29)["debito"] == "7"
     manuales = {m["fila"] for m in bloque(r, "CUADRE_CANJE_MANUAL")["filas_captura_manual"]}
     assert not manuales & {6, 16, 17, 26, 29} and 18 in manuales
+
+
+def test_cai160_filas_por_codigo_sin_muestra_real():
+    casos = {7: ("02", "credito"), 8: ("12", "credito"), 10: ("32", "credito"), 11: ("14", "debito"),
+             12: ("24", "credito"), 13: ("34", "debito"), 15: ("06", "credito"), 24: ("26", "debito"),
+             28: ("22", "debito")}
+    # Sin envio de esos codigos (10-12-2026): 0 y nada por digitar. Lo recibido no entra.
+    r = plantilla(carta=CARTA_20260901 + [cai160("04", "404280", "1"), cai160("22", "404280", "0", recibido="9")],
+                  canje=[], l8={"l8": "1"})
+    for n, (_, lado) in casos.items():
+        f = fila(r, "CUADRE_CANJE_MANUAL", n)
+        assert (Decimal(f[lado]), f["estado"]) == (0, "CALCULADO")
+    manuales = {m["fila"] for m in bloque(r, "CUADRE_CANJE_MANUAL")["filas_captura_manual"]}
+    assert not manuales & set(casos) and {14, 25, 27, 30} <= manuales
+    # Con envio: el valor entra y queda marcado para confirmar el lado.
+    r = plantilla(carta=CARTA_20260901 + [cai160(c, "404280", str(n)) for n, (c, _) in casos.items()],
+                  canje=[], l8={"l8": "1"})
+    for n, (_, lado) in casos.items():
+        f = fila(r, "CUADRE_CANJE_MANUAL", n)
+        assert (f[lado], f["estado"]) == (str(n), "LADO_POR_CONFIRMAR")
 
 
 def test_cai160_mas_de_ocho_devoluciones_acumula_el_resto_en_la_23():

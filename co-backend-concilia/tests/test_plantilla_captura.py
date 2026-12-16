@@ -12,8 +12,18 @@ def test_claves_fila_lado_y_borrado():
                  (29, "D"): None, (5, "C"): None}
 
 
+def test_refe_de_devolucion_de_ventas():
+    assert validar_captura_plantilla({"18R": "251126", "16R": "031126", "17R": ""}) == \
+        {(18, "R"): Decimal("251126"), (16, "R"): Decimal("31126"), (17, "R"): None}
+
+
 @pytest.mark.parametrize("valores, error", [
     ({}, "CAPTURA_VACIA"),
+    ({"15R": "251126"}, "CELDA_NO_CAPTURABLE"),
+    ({"24R": "251126"}, "CELDA_NO_CAPTURABLE"),
+    ({"18R": "321126"}, "REFE_INVALIDA"),
+    ({"18R": "25.11"}, "REFE_INVALIDA"),
+    ({"18R": 251126.0}, "REFE_INVALIDA"),
     ({"3D": "1"}, "CELDA_NO_CAPTURABLE"),
     ({"30C": "1"}, "CELDA_NO_CAPTURABLE"),
     ({"48D": "1"}, "CELDA_NO_CAPTURABLE"),

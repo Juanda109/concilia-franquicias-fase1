@@ -293,6 +293,8 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
     },
     {
       "clave": "TOT_MANUAL",
+      "grupo": "CANJE ENVIADO",
+      "desde": 4,
       "tipo": "subtotal",
       "bloque": true,
       "concepto": "CUADRE CANJE MANUAL",
@@ -719,7 +721,7 @@ const PLANTILLA_MAESTRA_LAYOUT = Object.freeze({
       "clave": "TOT_NACIONAL",
       "tipo": "subtotal",
       "bloque": true,
-      "concepto": "TOTAL CANJE NACIONAL",
+      "concepto": "CUADRE CANJE DEPOSITOS",
       "fF": "=+F{TOT_RECIBIDO}+F{TOT_ELECTRONICO}+F{TOT_MANUAL}",
       "fG": "=+G{TOT_RECIBIDO}+G{TOT_ELECTRONICO}+G{TOT_MANUAL}",
       "detalle": "Canje manual + canje electrónico + canje recibido"

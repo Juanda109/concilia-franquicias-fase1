@@ -158,7 +158,7 @@ function showApplication(user) {
   if (appStarted) return;
   appStarted = true;
   void checkHealth();
-  void cargarPorFecha();
+  void restaurarVista();
 }
 
 el('authRetry').addEventListener('click', () => { void redirectToLogin(); });
@@ -173,6 +173,7 @@ el('logoutButton').addEventListener('click', async () => {
     pollers.clear();
     appStarted = false;
     authRedirectStarted = false;
+    olvidarVista();
     // Si el backend pudo armar el RP-Initiated Logout contra Nauthilus,
     // hay que ir ahí (cierra también la sesión SSO del IdP) y no al
     // authorize de siempre, que solo la retomaría en silencio.
@@ -487,9 +488,9 @@ let detallePagina = 0;
 let detalleOrigenPanel = 'insumos';
 const DETALLE_PAGE_SIZE = 30;
 
-function abrirDetalle(idArchivo, origen = 'insumos') {
+function abrirDetalle(idArchivo, origen = 'insumos', pagina = 0) {
   detalleIdArchivo = idArchivo;
-  detallePagina = 0;
+  detallePagina = pagina;
   detalleOrigenPanel = origen;
   if (origen === 'insumos') insumosScrollY = window.scrollY;
   const link = el('btnVolverInsumos');
@@ -825,14 +826,81 @@ rangoHoy.addEventListener('click', () => {
 });
 
 // ---- Navegación de pestañas (Insumos / Conciliación / Agente IA) ----
-function go(id, btn) {
+function activarPanel(id, btn) {
   document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
   el(id).classList.add('active');
   document.querySelectorAll('.nav button').forEach((b) => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
+}
+
+function go(id, btn) {
+  activarPanel(id, btn);
   window.scrollTo(0, 0);
-  if (id === 'conciliacion') entrarAConciliacion();
   if (id === 'ia') entrarAlAgente();
+  return id === 'conciliacion' ? entrarAConciliacion() : Promise.resolve();
+}
+
+// ---- Refrescar la página conserva la vista ----
+// Al salir se guarda dónde estaba la persona (pestaña, fecha, detalle, bloques,
+// búsqueda y scroll) y al cargar se vuelve ahí. sessionStorage: es propio de cada
+// pestaña del navegador; una pestaña nueva empieza en Insumos con la fecha de hoy.
+const CLAVE_VISTA = 'concilia.vista';
+const PANELES_MENU = ['insumos', 'conciliacion', 'ia'];
+
+function olvidarVista() {
+  try { sessionStorage.removeItem(CLAVE_VISTA); } catch { /* opcional */ }
+}
+
+function guardarVista() {
+  if (!appStarted) return; // sin sesión o cerrándola: no pisa lo guardado
+  const vista = {
+    panel: document.querySelector('.panel.active')?.id,
+    fecha: fechaContableSel,
+    scroll: window.scrollY,
+    archivo: { id: detalleIdArchivo, pagina: detallePagina, origen: detalleOrigenPanel },
+    cuenta: detalleCuentaActual,
+    bloques: [...bloquesPlantillaAbiertos],
+    filtroCuenta: filtroCuentaPlantilla,
+    cargaMasiva: plantillaVerCargaMasiva,
+  };
+  try { sessionStorage.setItem(CLAVE_VISTA, JSON.stringify(vista)); } catch { /* opcional */ }
+}
+window.addEventListener('pagehide', guardarVista);
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+
+async function restaurarVista() {
+  let v = null;
+  try { v = JSON.parse(sessionStorage.getItem(CLAVE_VISTA)); } catch { /* dañada: vista inicial */ }
+  if (!v || !el(v.panel)?.classList.contains('panel')) { await cargarPorFecha(); return; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v.fecha || '') && v.fecha <= HOY_ISO) {
+    fechaContableSel = v.fecha;
+    actualizarTextoRango();
+  }
+  (v.bloques || []).forEach((b) => bloquesPlantillaAbiertos.add(b));
+  filtroCuentaPlantilla = String(v.filtroCuenta || '');
+  plantillaVerCargaMasiva = v.cargaMasiva !== false;
+
+  // Los detalles se abren encima de la pestaña de la que salieron.
+  const enCuenta = v.panel === 'detalleCuentaCredibanco' || (v.panel === 'detalleInsumo' && v.archivo?.origen === 'detalleCuentaCredibanco');
+  const base = PANELES_MENU.includes(v.panel) ? v.panel
+    : enCuenta || v.archivo?.origen === 'conciliacion' ? 'conciliacion' : 'insumos';
+  const boton = document.querySelector(`.nav button[onclick*="'${base}'"]`);
+  activarPanel(base, boton); // de una vez, para que no se vea pasar Insumos
+  await cargarPorFecha();
+  if (document.readyState === 'loading') await new Promise((ok) => { document.addEventListener('DOMContentLoaded', ok, { once: true }); });
+  const sigueEn = (id) => el(id).classList.contains('active'); // no mover a quien ya navegó
+  if (!sigueEn(base)) return;
+  await go(base, boton);
+  if (!sigueEn(base)) return;
+  if (enCuenta && v.cuenta) {
+    const c = v.cuenta;
+    const i = filasReporte.findIndex((f) => f.franquicia === c.franquicia && f.cuenta === c.cuenta && f.concepto === c.concepto);
+    if (c.plantillaFila) abrirDetallePlantilla(c.plantillaFila);
+    else if (i >= 0) abrirDetalleCuenta(i);
+    else if (c.franquicia === 'CREDIBANCO' && ultimoCierreCredibanco) abrirDetalleCuentaCredibanco(c.cuenta);
+  }
+  if (v.panel === 'detalleInsumo' && v.archivo?.id) abrirDetalle(v.archivo.id, v.archivo.origen, v.archivo.pagina || 0);
+  if (sigueEn(v.panel)) requestAnimationFrame(() => window.scrollTo(0, v.scroll || 0));
 }
 
 // ---- Conciliación: diagnóstico real Credibanco F2 (ver cierre-credibanco) ----
@@ -912,7 +980,7 @@ function renderFechasConciliacion() {
 function entrarAConciliacion() {
   idJornadaConciliacion = idJornadaActiva;
   fechaConciliacion = jornadaActual?.fechaContable ?? null;
-  void cargarConciliacion();
+  return cargarConciliacion();
 }
 
 let cargaConciliacionSeq = 0;
@@ -1448,6 +1516,7 @@ function filterCruceRows() {
 // interna · Host, B. Insumos externos, C. Resultado de conciliación y
 // Evidencias de origen. Sirve para las tres franquicias.
 let detalleCuentaOrigenScrollY = 0;
+let detalleCuentaActual = null; // cuenta abierta, para volver a ella al refrescar
 
 function mostrarPanelDetalleCuenta() {
   detalleCuentaOrigenScrollY = window.scrollY;
@@ -1640,6 +1709,7 @@ function evidenciasHtml(f, crucesCuenta) {
 }
 
 function renderDetalleCuenta(f) {
+  detalleCuentaActual = { franquicia: f.franquicia, cuenta: f.cuenta, concepto: f.concepto, plantillaFila: f.plantillaFila };
   const cont = el('detalleCuentaCredibancoContent');
   if (!cont) return;
   const filasA = FUENTES_HOST.map((tx) => {
@@ -1886,6 +1956,7 @@ const ESTADO_PLANTILLA_LABEL = {
   CELDA_MANUAL_VACIA: 'Captura manual',
   SIN_MOVIMIENTO_HOST: 'Sin movimiento Host',
   CAPTURA_MANUAL: 'Digitado',
+  LADO_POR_CONFIRMAR: 'Confirmar débito/crédito',
 };
 
 // ---- Captura en pantalla de filas sin fuente automática ----
@@ -1918,7 +1989,7 @@ async function guardarCapturasPlantilla() {
   const valores = {};
   for (const inp of document.querySelectorAll('#tablaPlantillaMaestra input.capPlantilla')) {
     const celda = inp.dataset.celda;
-    const nuevo = normalizarNumeroCaptura(inp.value);
+    const nuevo = normalizarNumeroCaptura(celda.endsWith('R') ? inp.value.replace(/[/.\-]/g, '') : inp.value);
     if (nuevo && !/^-?\d+(\.\d{1,4})?$/.test(nuevo)) {
       if (msg) msg.textContent = `Valor no válido en la fila ${parseInt(celda, 10)}: ${inp.value}`;
       inp.focus();
@@ -2080,8 +2151,20 @@ const MOTIVO_REFE = {
 function refePlantillaHtml(f, refe) {
   if (!f.refeEstado) return esc(refe);
   const motivo = esc(MOTIVO_REFE[f.refeEstado] || f.refeEstado);
-  return f.refe != null ? `<span title="${motivo}">${esc(refe)}</span>`
-    : `<span class="tag warn" title="${motivo} Complétala antes de la carga masiva.">Por completar</span>`;
+  if (f.refeEstado === 'CALCULADO') return `<span title="${motivo}">${esc(refe)}</span>`;
+  const c = f.capturaRefe;
+  // Ya guardada: texto fijo como las demás; doble clic para corregirla.
+  if (c) {
+    const quien = `Digitada por ${c.usuario} · ${String(c.fecha || '').slice(0, 16).replace('T', ' ')}. Doble clic para corregirla.`;
+    return `<span title="${esc(quien)}" ondblclick="this.outerHTML=inputRefePlantilla(${Number(f.fila)},'${esc(refe)}')">${esc(refe)}</span>`;
+  }
+  return inputRefePlantilla(f.fila, '', motivo);
+}
+
+function inputRefePlantilla(fila, valor, motivo = '') {
+  return `<input class="capPlantilla" data-celda="${Number(fila)}R" inputmode="numeric" autocomplete="off" maxlength="8"
+    value="${esc(valor)}" placeholder="Por completar" aria-label="REFE de la fila ${Number(fila)}"
+    title="${motivo} Digita la fecha original en DDMMAA (ej. 251126) y guarda." style="width:6.5rem${valor ? '' : ';border-color:#d9822b'}">`;
 }
 
 function construirPlantillaExcel(p, vd) {
@@ -2092,7 +2175,7 @@ function construirPlantillaExcel(p, vd) {
   const filaRechazos = layout.find((x) => x.tipo === 'linea' && x.cuenta === CUENTA_RECHAZOS_PLANTILLA
     && normConceptoPlantilla(x.concepto) === CONCEPTO_RECHAZOS_PLANTILLA)?.fila;
   const deCai160 = [...porFila.values()].filter((m) => m.fuente === 'CAI160');
-  const cai160Leida = deCai160.length > 0 && deCai160.every((m) => m.estado === 'CALCULADO');
+  const cai160Leida = deCai160.length > 0 && deCai160.every((m) => m.estado !== 'CARTA_REPROCESAR_CAI160_ENVIADO');
   const filas = [];
   for (const x of layout) {
     const fila = { ...x };
@@ -2100,7 +2183,10 @@ function construirPlantillaExcel(p, vd) {
       const m = porFila.get(x.fila);
       if (m) {
         Object.assign(fila, { debito: m.debito, credito: m.credito, fuente: m.fuente, estado: m.estado, formula: m.formula_excel, notaMotor: m.nota });
-        if (m.refe_estado) Object.assign(fila, { refe: m.refe, refeEstado: m.refe_estado });
+        if (m.refe_estado) {
+          const capR = m.refe == null ? capturasPlantilla.get(`${x.fila}R`) : null;
+          Object.assign(fila, { refe: capR ? String(Number(capR.valor)) : m.refe, refeEstado: m.refe_estado, capturaRefe: capR });
+        }
       } else if (x.fila === 5 && f5) {
         Object.assign(fila, { debito: f5.valor, credito: null, fuente: 'VISA', estado: f5.estado, formula: f5.formula });
       }
@@ -2139,14 +2225,14 @@ const celdasVaciasCM = '<td class="cm"></td>'.repeat(10);
 
 function filaPlantillaExcelHtml(f, ctx) {
   if (f.tipo === 'titulo') {
-    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}" style="background:#eef6fa;text-align:center"><b>${esc(f.concepto)}</b></td></tr>`;
+    return `<tr><td colspan="${COLS_PLANTILLA}" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
   }
-  if (f.tipo === 'fecha') {
-    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}">${esc(f.concepto)} <b>${esc(ctx.fechaRefe || '—')}</b></td></tr>`;
-  }
+  // La fecha contable ya se ve encima de la tabla.
+  if (f.tipo === 'fecha') return '';
   if (f.tipo === 'encabezado') {
-    return `<tr style="background:#eef6fa"><td class="num">${f.fila ?? ''}</td><td><b>CUENTA</b></td><td><b>${esc(f.concepto)}</b></td><td><b>NIT</b></td><td><b>REFE</b></td>
-      <td class="num"><b>DEBITO</b></td><td class="num"><b>CREDITO</b></td>${celdasVaciasCM}<td></td><td></td></tr>`;
+    // Secciones con un solo bloque: basta el título plegable del bloque.
+    if (f.concepto === 'CUADRE CANJE ENVIADO' || f.concepto === 'CUADRE CANJE DEPOSITOS') return '';
+    return `<tr><td colspan="${COLS_PLANTILLA}" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
   }
   if (f.tipo === 'vacia') {
     return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}">&nbsp;</td></tr>`;
@@ -2157,14 +2243,8 @@ function filaPlantillaExcelHtml(f, ctx) {
       <td class="num"><b>${money(f.diferencia)}</b></td>${celdasVaciasCM}<td></td><td><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span></td></tr>`;
   }
   if (f.tipo === 'subtotal' || f.tipo === 'total') {
-    // Subtotal de bloque (como "Cuadre credibanco 131126.xlsx"): fondo verde suave.
-    const estilo = f.tipo === 'total' ? ' style="background:#f5f9ff"' : f.bloque ? ' style="background:#e2efda"' : '';
-    const r = f.bloqueResumen;
-    const toggle = f.bloqueKey
-      ? `<button type="button" class="btn" data-toggle-bloque="${esc(f.bloqueKey)}" onclick="toggleBloquePlantilla(this.dataset.toggleBloque)"
-          title="Mostrar u ocultar las filas del bloque" style="padding:0 .45rem;margin-right:.35rem">${bloquesPlantillaAbiertos.has(f.bloqueKey) ? '▾' : '▸'}</button>` : '';
-    const resumen = r ? ` <small class="muted">· ${r.lineas} líneas, ${r.conValor} con valor${r.porDigitar ? `, ${r.porDigitar} por digitar` : ''}</small>` : '';
-    return `<tr${estilo}><td class="num"><b>${f.fila ?? ''}</b></td><td></td><td>${toggle}<b>${esc(f.concepto)}</b>${resumen} <small class="muted" title="${esc(f.fF || '')}">${esc(f.detalle || f.fF || '')}</small></td><td></td><td></td>
+    const estilo = f.tipo === 'total' ? ' style="background:#f5f9ff"' : '';
+    return `<tr${estilo}><td class="num"><b>${f.fila ?? ''}</b></td><td></td><td><b>${esc(f.concepto)}</b> <small class="muted" title="${esc(f.fF || '')}">${esc(f.detalle || f.fF || '')}</small></td><td></td><td></td>
       <td class="num"><b>${money(f.debito)}</b></td><td class="num"><b>${money(f.credito)}</b></td>${celdasVaciasCM}<td></td><td></td></tr>`;
   }
   const conValor = f.fuente != null;
@@ -2307,7 +2387,8 @@ let plantillaVerCargaMasiva = true;
 let contPaginaPlantilla = null;
 
 // Bloques de canje colapsables (como los grupos del Excel 131126): cada subtotal
-// de bloque con rango SUM(Fa:Fb) agrupa las filas a..b. Colapsados por defecto;
+// de bloque con rango SUM(Fa:Fb) agrupa las filas a..b. El título plegable va
+// arriba con el nombre del canje y el total queda al final, siempre visible. Colapsados por defecto;
 // se guarda cuáles abrió el usuario mientras no recargue la página.
 const bloquesPlantillaAbiertos = new Set();
 
@@ -2317,25 +2398,52 @@ function asignarBloquesPlantilla(filas) {
     const m = /^=SUM\(F(\d+):F(\d+)\)$/.exec(s.fF || '');
     if (!m) continue;
     const clave = s.clave || `F${s.fila}`;
-    const [a, b] = [Number(m[1]), Number(m[2])];
+    // "desde": canje enviado incluye las filas 4 y 5 (compensación BBVA y VISA), que no
+    // entran en su total: quedan fijas bajo el título aunque el bloque esté colapsado.
+    const [a, b] = [s.desde || Number(m[1]), Number(m[2])];
     const hijas = filas.filter((f) => (f.tipo === 'linea' || f.tipo === 'vacia') && f.fila >= a && f.fila <= b);
-    hijas.forEach((f) => { f.bloqueDe = clave; });
+    hijas.filter((f) => f.fila >= Number(m[1])).forEach((f) => { f.bloqueDe = clave; });
     const lineas = hijas.filter((f) => f.tipo === 'linea');
-    s.bloqueKey = clave;
-    s.bloqueResumen = {
-      lineas: lineas.length,
-      conValor: lineas.filter((f) => Number(f.debito || 0) !== 0 || Number(f.credito || 0) !== 0).length,
-      porDigitar: lineas.filter((f) => f.capturable && f.fuente !== 'MANUAL').length,
-    };
+    if (hijas[0]) {
+      hijas[0].tituloBloque = { clave, concepto: s.grupo || s.concepto.replace(/^(TOTAL|CUADRE) /, ''), desde: a, hasta: b, lineas: lineas.length,
+        porDigitar: lineas.filter((f) => f.capturable && f.fuente !== 'MANUAL').length };
+    }
   }
+}
+
+function tituloBloquePlantillaHtml(t) {
+  const abierto = bloquesPlantillaAbiertos.has(t.clave);
+  return `<tr class="tituloBloque"><td colspan="${COLS_PLANTILLA}"><button type="button" data-toggle-bloque="${esc(t.clave)}" aria-expanded="${abierto}"
+    onclick="toggleBloquePlantilla(this.dataset.toggleBloque)" title="Mostrar u ocultar las filas del bloque"><span data-flecha>${abierto ? '▾' : '▸'}</span>
+    <b>${esc(t.concepto)}</b> <small class="muted">· filas ${t.desde}-${t.hasta} · ${t.lineas} líneas${t.porDigitar ? ` · ${t.porDigitar} por digitar` : ''}</small></button></td></tr>`;
+}
+
+// Validaciones de la hoja que van debajo del total de su bloque (las calcula el
+// backend solo con las fuentes automáticas; no suman en los totales).
+const VALIDACION_BLOQUE_PLANTILLA = {
+  TOT_MANUAL: { codigo: 'J40_VALIDACION_CANJE_ENVIADO', texto: 'J40 · Validación canje enviado (debe dar 0)', cero: true },
+  TOT_RECIBIDO: { codigo: 'J90_VALIDACION_CANJE_RECIBIDO_CARTA', texto: 'J90 · Validación canje recibido vs Carta (debe dar 0)', cero: true },
+  TOT_DEPOSITOS: { codigo: 'H103_VALIDACION_DEPOSITOS', texto: 'H103 · Validación depósitos (débito − crédito)' },
+};
+
+function validacionBloqueHtml(f, controles) {
+  const v = f.tipo === 'subtotal' ? VALIDACION_BLOQUE_PLANTILLA[f.clave] : null;
+  const c = v && controles?.[v.codigo];
+  if (!c) return '';
+  const tag = v.cero && c.valor != null
+    ? (Math.abs(Number(c.valor)) < 1 ? '<span class="tag ok">Cuadra</span>' : '<span class="tag warn">No da 0</span>')
+    : tagPlantilla(c.estado, c.formula_excel);
+  return `<tr><td></td><td></td><td title="${esc(c.formula_excel || '')}"><i>${esc(v.texto)}</i></td><td></td><td></td><td></td>
+    <td class="num"><i>${c.valor == null ? '—' : money(c.valor)}</i></td>${celdasVaciasCM}<td></td><td>${tag}</td></tr>`;
 }
 
 function filaPlantillaConBloqueHtml(f, ctx) {
   let html = filaPlantillaExcelHtml(f, ctx);
   if (f.tipo === 'linea') html = html.replace(/^<tr/, `<tr data-cuenta="${esc(f.cuenta || '')}"`);
-  if (!f.bloqueDe) return html;
+  html += validacionBloqueHtml(f, ctx.controles);
   const oculto = bloquesPlantillaAbiertos.has(f.bloqueDe) ? '0' : '1';
-  return html.replace(/^<tr/, `<tr data-bloque="${esc(f.bloqueDe)}" data-oculto="${oculto}"`);
+  if (f.bloqueDe) html = html.replace(/^<tr/, `<tr data-bloque="${esc(f.bloqueDe)}" data-oculto="${oculto}"`);
+  return f.tituloBloque ? tituloBloquePlantillaHtml(f.tituloBloque) + html : html;
 }
 
 function toggleBloquePlantilla(clave, abrir) {
@@ -2345,7 +2453,9 @@ function toggleBloquePlantilla(clave, abrir) {
     if (tr.dataset.bloque === clave) tr.dataset.oculto = abierto ? '0' : '1';
   });
   document.querySelectorAll('#tablaPlantillaMaestra button[data-toggle-bloque]').forEach((b) => {
-    if (b.dataset.toggleBloque === clave) b.textContent = abierto ? '▾' : '▸';
+    if (b.dataset.toggleBloque !== clave) return;
+    b.setAttribute('aria-expanded', String(abierto));
+    b.querySelector('[data-flecha]').textContent = abierto ? '▾' : '▸';
   });
 }
 
@@ -2401,7 +2511,7 @@ function renderPaginaPlantillaMaestra(cont) {
   const { filas } = construirPlantillaExcel(p, ultimaConciliacionVisa);
   filasPlantillaActual = filas;
   asignarBloquesPlantilla(filas);
-  const ctx = { fechaRefe: fechaRefePlantilla(d.fecha_contable || fechaConciliacion) };
+  const ctx = { fechaRefe: fechaRefePlantilla(d.fecha_contable || fechaConciliacion), controles: p.controles };
   const total = filas.find((f) => f.tipo === 'total') || {};
   const dif = filas.find((f) => f.tipo === 'diferencia') || {};
   const lineas = filas.filter((f) => f.tipo === 'linea');
@@ -2438,7 +2548,10 @@ function renderPaginaPlantillaMaestra(cont) {
     </div>
     ${cm ? '' : '<style>#tablaPlantillaMaestra .cm{display:none}</style>'}
     <style>#tablaPlantillaMaestra tr[data-oculto="1"],#tablaPlantillaMaestra[data-filtrando] tbody tr{display:none}
-      #tablaPlantillaMaestra[data-filtrando] tbody tr[data-coincide]{display:table-row}</style>
+      #tablaPlantillaMaestra[data-filtrando] tbody tr[data-coincide]{display:table-row}
+      #tablaPlantillaMaestra tr.tituloBloque td{background:#f3f7fb;padding:0}
+      #tablaPlantillaMaestra tr.tituloBloque button{all:unset;cursor:pointer;display:block;width:100%;box-sizing:border-box;padding:6px 8px}
+      #tablaPlantillaMaestra tr.tituloBloque button:focus-visible{outline:2px solid #1464a5;outline-offset:-2px}</style>
     <div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable" id="tablaPlantillaMaestra"><thead><tr>
       <th>Fila</th><th>Cuenta (B)</th><th>Concepto (C)</th><th>NIT (D)</th><th>REFE (E)</th><th>Débito (F)</th><th>Crédito (G)</th>${thCM}<th>Fuente</th><th>Estado</th>
     </tr></thead><tbody>${filas.map((f) => filaPlantillaConBloqueHtml(f, ctx)).join('')}</tbody></table></div></div>`;

@@ -290,6 +290,24 @@ CONCEPTO_DEVOLUCION_VENTAS = "017- CANJE ENV DEVOLUCION VENTAS 16-MP2 HA26"
 FILAS_DEVOLUCION_VENTAS = tuple(range(16, 24))
 # fila, cuenta, concepto, codigo, lado. El lado de la 26 (representacion 36
 # enviada) aun no se ha visto con valor en un cuadre real.
+# Filas 7-15, 24 y 28: regla de Operaciones (16-12-2026), salen de la CAI 160 A
+# por el codigo que nombra su concepto. El 10-12 todas van en 0, igual que el
+# cuadre real. Ningun cuadre revisado las trae con valor: el lado se deduce del
+# signo del CONSOLIDADO (lo recibido a favor, como 04, 08 y 22, se envia al
+# debito; lo recibido en contra, como 36, se envia al credito) y por eso un
+# valor distinto de 0 sale como LADO_POR_CONFIRMAR.
+LADO_POR_CONFIRMAR = "LADO_POR_CONFIRMAR"
+FILAS_CAI160_SIN_MUESTRA = (
+    (7, "196095001850", "017- CJE ENV AVANCE TC AJENA TF Y MP47 NAL -MP2", "02", "credito"),
+    (8, "196095001851", "017- CJE ENV DEV AVANC MP47 TC BBVA EN LA RED -MP2", "12", "credito"),
+    (10, "196095001853", "017- CJE ENV REPRESENT MP47 AVANCE TC AJENA OF BBVA -MP2", "32", "credito"),
+    (11, "196095001854", "017- CJE ENV DEV A ENT ADQUIRENT PGO TC BBVA EN MP47 -MP2", "14", "debito"),
+    (12, "196095001855", "017- CANJE ENV REV PGOS TC AJENA POR MP47-MP2 COD24", "24", "credito"),
+    (13, "196095001856", "017- CANJE ENV REPRESENTACIONPGOS POR MP47 -MP2", "34", "debito"),
+    (15, "196095001857", "017- CANJE ENV VENTAS NAL EN TF Y MP47 HA26", "06", "credito"),
+    (24, "196095001860", "017- CJE ENVIADO VISA REV VENTAS 26-MP2", "26", "debito"),
+    (28, "299095833", "017- CJE ENV REVERSION AVANCE HA26 22", "22", "debito"),
+)
 FILAS_CAI160 = (
     (6, "299095107", "017- PAGOS EFECTUADOS CENTRO 0", "04", "debito"),
     (26, "196095001861", "017- CANJE ENV REPRESENTACION VENTAS 36 -MP2", "36", "credito"),
@@ -313,7 +331,7 @@ def _cai160(carta: Sequence[Mapping], codigo: str) -> list[tuple[str, Decimal]] 
 
 
 def _filas_cai160(carta: Sequence[Mapping] | None) -> list[dict]:
-    """Filas 6, 16-23, 26 y 29 del cuadre canje enviado. Si la Carta no trae la
+    """Filas 6-8, 10-13, 15-24, 26, 28 y 29 del cuadre canje enviado. Si la Carta no trae la
     hoja CAI 160 A, no se generan y quedan como captura manual."""
     if not carta or not any(f.get("seccion") == SECCION_CAI160 for f in carta):
         return []
@@ -325,6 +343,13 @@ def _filas_cai160(carta: Sequence[Mapping] | None) -> list[dict]:
         celda = reprocesar if enviados is None else (sum((v for _, v in enviados), CERO), CALCULADO)
         filas.append(_fila(fila, cuenta, concepto, **{lado: celda}, formula=formula.format(c=codigo),
                            fuente="CAI160", nota=NOTA_CAI160))
+    for fila, cuenta, concepto, codigo, lado in FILAS_CAI160_SIN_MUESTRA:
+        enviados = _cai160(carta, codigo)
+        total = sum((v for _, v in enviados or ()), CERO)
+        celda = reprocesar if enviados is None else (total, LADO_POR_CONFIRMAR if total else CALCULADO)
+        filas.append(_fila(fila, cuenta, concepto, **{lado: celda}, formula=formula.format(c=codigo), fuente="CAI160",
+                           nota="Carta hoja CAI 160 A, VALOR TOTAL del grupo ENVIADO. Sin muestra real con valor: "
+                                "confirmar con Operaciones si va al debito o al credito."))
     # Devolucion ventas: el Excel la digita en varias filas (16-23), una por
     # BIN con envio; lo que no quepa va a la 23.
     devoluciones = _cai160(carta, "16")
