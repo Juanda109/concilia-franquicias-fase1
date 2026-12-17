@@ -1,6 +1,8 @@
 """Conciliacion VISA (Plantilla Maestra filas 5 y 161-181), sin BD ni Excel."""
 from decimal import Decimal
 
+import app.core.conciliacion_visa as cv
+
 import pytest
 
 from app.core.conciliacion_visa import (CapturaInvalida, calcular_liquidacion, construir_conciliacion_visa,
@@ -71,6 +73,20 @@ def test_diferencia_vss_iss_y_avisos_de_fecha_y_moneda():
     assert any("EUR" in a for a in r["advertencias"]) and any("2026-07-04" in a for a in r["advertencias"])
 
 
+
+def test_fila_iss_de_otro_servicio_en_cop_no_genera_aviso_de_moneda():
+    """PDF real 10-12-2026: seccion COLOMBIA VCSS NNSS (134) en COP, sin Value Date."""
+    cop = {"id_archivo": 60, "servicio_liquidacion": "COLOMBIA VCSS NNSS", "ftsre": "9000817305",
+           "nombre": "Banco Bilbao Vizcaya Argentaria Colombia", "moneda": "COP", "monto_neto": "27799002.99",
+           "naturaleza": "DB", "fecha_valor": None}
+    internacional = [{**f, "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"} for f in ISS_MUESTRA]
+    r = conciliar(iss=internacional + [cop])
+    assert not any("COP" in a for a in r["advertencias"])
+    assert r["controles"] == conciliar()["controles"]
+    r = conciliar(iss=internacional + [{**cop, "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"}])
+    assert any("COP" in a for a in r["advertencias"])
+
+
 def test_vss120_agrupa_por_concepto_con_signo():
     fila = next(x for x in conciliar()["vss"]["vss120"] if x["concepto"] == "DISPUTE FIN")
     assert fila["clearing"] == "-223.56" and fila["moneda_clearing"] == "USD"
@@ -122,7 +138,7 @@ def test_campo_opcional_sin_capturar_vale_cero_como_celda_vacia():
 
 
 def test_asiento_contra_host_por_fuente():
-    capturas = cap(M169="4000", L170="100", M177="-400000")
+    capturas = cap(M169="4000", L170="100", L169="0", M177="-400000")  # L169 digitado: no toma el del ISS
     host = [{"id_archivo": 7, "tx_host": "HA32", "cuenta": "196095001829", "fecha_contable": FECHA,
              "debe": "0", "haber": "400000"},
             {"id_archivo": 8, "tx_host": "HA22", "cuenta": "196095001063", "fecha_contable": FECHA,
@@ -144,3 +160,53 @@ def test_validar_captura():
                          ({"L170": "abc"}, "VALOR_INVALIDO"), ({"L170": 1.5}, "VALOR_INVALIDO"), ({}, "CAPTURA_VACIA")]:
         with pytest.raises(CapturaInvalida, match=codigo):
             validar_captura(malo)
+
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("3486,37", "3486.37"), ("3486.37", "3486.37"), ("3.486,37", "3486.37"), ("3,486.37", "3486.37"),
+    (" $ 3.486,37 ", "3486.37"), ("3560", "3560")])
+def test_trm_acepta_coma_o_punto(texto, esperado):
+    assert validar_captura({"M169": texto}) == {"M169": Decimal(esperado)}
+
+
+def test_miles_y_rango_de_la_trm():
+    assert validar_captura({"L170": "1.207.465,59"}) == {"L170": Decimal("1207465.59")}
+    assert validar_captura({"M177": "-1,250,000"}) == {"M177": Decimal("-1250000")}
+    # 3.486 y 3,486 son ambiguos: se rechazan en vez de guardar 3,486 pesos.
+    for malo in ("348637", "3.486", "3,486", "999"):
+        with pytest.raises(CapturaInvalida, match="TRM_FUERA_DE_RANGO"):
+            validar_captura({"M169": malo})
+    for malo in ("34,86.37", "1.2.3", "3486,3.7"):
+        with pytest.raises(CapturaInvalida, match="VALOR_INVALIDO"):
+            validar_captura({"M169": malo})
+
+
+def test_pdf_y_total_correo_salen_del_iss_como_en_la_hoja_10_12():
+    # Soportes Carga Masiva 10-12-2026, hoja VISA: T194 =296096.53-1207465.59,
+    # T195 = 1207465.59, U194 = 3560, F5 = -4.298.577.500,40.
+    iss = [
+        {"ftsre": "1000804671", "moneda": "USD", "monto_neto": "296096.53", "naturaleza": "CR",
+         "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"},
+        {"ftsre": "9000737875", "moneda": "USD", "monto_neto": "1207465.59", "naturaleza": "DB",
+         "servicio_liquidacion": "INTERNATIONAL SETTLEMENT"},
+        {"ftsre": "9000817305", "moneda": "COP", "monto_neto": "27799002.99", "naturaleza": "DB",
+         "servicio_liquidacion": "COLOMBIA VCSS NNSS"},
+    ]
+    desde = cv.valores_desde_iss(iss)
+    assert desde["L170"]["valor"] == Decimal("1207465.59")
+    assert desde["L169"]["valor"] == Decimal("296096.53") - Decimal("1207465.59")
+    liq = cv.calcular_liquidacion({"M169": {"valor": "3560"}}, desde)
+    assert Decimal(liq["celdas"]["F5"]["valor"]) == Decimal("-4298577500.40")
+    assert liq["celdas"]["L170"]["estado"] == "DEL_ISS"
+    assert Decimal(liq["celdas"]["L171"]["valor"]) == Decimal("296096.53")
+    assert liq["capturas_requeridas_faltantes"] == []
+    # Lo digitado manda sobre el ISS.
+    liq2 = cv.calcular_liquidacion({"M169": {"valor": "3560"}, "L170": {"valor": "1"}}, desde)
+    assert liq2["celdas"]["L170"]["estado"] == "CAPTURADO"
+    assert Decimal(liq2["celdas"]["F5"]["valor"]) == Decimal("-3560")
+
+
+def test_sin_pdf_f5_queda_pendiente_no_en_cero():
+    liq = cv.calcular_liquidacion({"M169": {"valor": "3560"}})
+    assert liq["celdas"]["F5"]["valor"] is None
+    assert liq["celdas"]["F5"]["estado"] == "SIN_CAPTURA"

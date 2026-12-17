@@ -82,7 +82,8 @@ def evaluar_fila(fila: Mapping, pmd: IndicePmd) -> dict:
                 "cantidad_debito": None, "cantidad_credito": None, "estado": "CAPTURA_MANUAL"}
     codigo = fila["codigo_pmd"]
     n = pmd.buscar(codigo, fila["indice_debito"])
-    o = _op(lambda v: v * fila["signo_credito"], pmd.buscar(codigo, fila["indice_credito"]))
+    # "+ CERO" normaliza el cero negativo (0 * -1 = -0 en Decimal); Excel muestra 0.
+    o = _op(lambda v: v * fila["signo_credito"] + CERO, pmd.buscar(codigo, fila["indice_credito"]))
     p = _op(lambda a, b: a + b, n, o)
     q = pmd.buscar(codigo, 2)
     r = pmd.buscar(codigo, 7)
@@ -177,6 +178,51 @@ def codigos_pmd_cobertura_parcial(pmd: IndicePmd, evaluadas: Sequence[dict]) -> 
                            "diferencia": str(obtenido - esperado),
                            "tipos_en_estructura": sorted({f["tipo"] for f in filas})})
     return salida
+
+
+CAMPOS_ANOTACION = ("validacion", "tipo_ajuste", "reporte", "grupo_movimiento", "dispositivo")
+
+
+def hoja_redeban_master(*, jornada: Mapping, catalogo: Mapping, pmd_filas: Sequence[Mapping],
+                        anotaciones: Mapping) -> dict:
+    """Hoja REDEBAN MASTER (Soportes Carga Masiva) fila por fila: la misma homologacion
+    de ESTRUCTURA con N/O/P/Q/R por fila (evaluar_fila), G=MID(F,1,3), H=MID(F,1,5) y las
+    columnas descriptivas de la hoja (anotaciones, sin efecto en el calculo). P de la fila
+    total = SUM(P) de todas las filas calculadas. No certifica ni escribe en la base."""
+    resultado = {
+        "id_jornada": jornada["id_jornada"], "fecha_contable": str(jornada["fecha_contable"]),
+        "catalogo": {"version": catalogo["version_catalogo"], **catalogo["fuente"], "filas": len(catalogo["filas"])},
+        "anotaciones": {"version": anotaciones.get("version"), **anotaciones.get("fuente", {})},
+    }
+    if not pmd_filas:
+        return {**resultado, "estado": "INSUMO_PMD_FALTANTE", "totales": {}, "filas": []}
+    pmd = IndicePmd(pmd_filas)
+    columnas = anotaciones.get("columnas", [])
+    por_fila = {a[0]: dict(zip(columnas[1:], a[1:])) for a in anotaciones.get("filas", [])}
+    filas = []
+    for f in filas_catalogo(catalogo):
+        e = evaluar_fila(f, pmd)
+        codigo = str(f["codigo_pmd"] or "")
+        nota = por_fila.get(f["fila"], {})
+        filas.append({
+            **e, "centro": f["centro"],
+            "nivel_1": codigo[:3] if not f["manual"] else None,
+            "nivel_2": codigo[:5] if not f["manual"] else None,
+            "movimiento": f["movimiento"], "emisor_adquirente": f["emisor_adquirente"],
+            **{k: nota.get(k) for k in CAMPOS_ANOTACION},
+        })
+    calculadas = [f for f in filas if f["estado"] != "CAPTURA_MANUAL"]
+    incompletas = [f for f in calculadas if _incompleta(f)]
+    totales = {
+        "filas": len(filas),
+        "con_movimiento": sum(1 for f in calculadas if _con_movimiento(f)),
+        "captura_manual": len(filas) - len(calculadas),
+        "incompletas": len(incompletas),
+        "debito": None if incompletas else str(_sumar(calculadas, "debito")),
+        "credito": None if incompletas else str(_sumar(calculadas, "credito")),
+        "neto": None if incompletas else str(_sumar(calculadas, "neto")),
+    }
+    return {**resultado, "estado": "HOJA_CALCULADA", "totales": totales, "filas": filas}
 
 
 def construir_cuadre_redeban(*, jornada: Mapping, catalogo: Mapping, pmd_filas: Sequence[Mapping],

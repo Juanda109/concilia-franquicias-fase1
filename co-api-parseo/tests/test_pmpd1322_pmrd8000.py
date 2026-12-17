@@ -286,12 +286,24 @@ def test_excel_cargado_por_error_es_header_invalido(tmp_path, parser):
     assert "\x00" not in str(r.errors)
 
 
-@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()],
-                         ids=lambda p: p.tipo_insumo)
-def test_archivo_vacio(tmp_path, parser):
+def test_pmrd8000_archivo_vacio(tmp_path):
     p = tmp_path / "vacio.TXT"
     p.write_bytes(b"\r\n  \r\n")
-    assert [e.codigo for e in parser.parse(p).errors] == ["ARCHIVO_VACIO"]
+    assert [e.codigo for e in PMRD8000Parser().parse(p).errors] == ["ARCHIVO_VACIO"]
+
+
+@pytest.mark.parametrize("contenido", [b"", b"\r\n  \r\n", b"\x00" * 50 + b"\r\n" + b" \x00" * 10],
+                         ids=["0_bytes", "espacios", "solo_nul"])
+@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser()], ids=lambda p: p.tipo_insumo)
+def test_listado_de_incidencias_vacio_es_dia_sin_incidencias(tmp_path, parser, contenido):
+    """Produccion: COBP...MPLC5435.D1261210.TXT llega en 0 bytes (no hubo
+    incidencias Redeban ese dia). No bloquea la jornada."""
+    p = tmp_path / "COBP.MP.FISD1.MPD1322.MPLC5435.D1261210.TXT"
+    p.write_bytes(contenido)
+    r = parser.parse(p)
+    assert r.errors == [] and r.records == [] and r.reportes == []
+    assert [d.codigo for d in r.diagnosticos] == ["LISTADO_SIN_INCIDENCIAS"]
+    assert {"codigo": "TOTAL_INCIDENCIAS", "obtenido": 0} in r.controls
 
 
 @pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()],
@@ -304,11 +316,10 @@ def test_binario_con_nul_es_header_invalido(tmp_path, parser):
     assert "\x00" not in errores[0].mensaje + (errores[0].valor_origen or "")
 
 
-@pytest.mark.parametrize("parser", [PMPD1322Parser(), PMPD1322RedebanParser(), PMRD8000Parser()])
-def test_archivo_solo_nul_es_vacio(tmp_path, parser):
+def test_pmrd8000_archivo_solo_nul_es_vacio(tmp_path):
     p = tmp_path / "x.TXT"
     p.write_bytes(b"\x00" * 50 + b"\r\n" + b" \x00" * 10)
-    assert [e.codigo for e in parser.parse(p).errors] == ["ARCHIVO_VACIO"]
+    assert [e.codigo for e in PMRD8000Parser().parse(p).errors] == ["ARCHIVO_VACIO"]
 
 
 def test_texto_de_otro_insumo_es_un_solo_header_invalido(tmp_path):

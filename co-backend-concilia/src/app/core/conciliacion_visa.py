@@ -70,8 +70,36 @@ CUENTAS_VISA = tuple(sorted({c for _, c, _, _ in LINEAS_ASIENTO}
 _RE_ENTIDAD = re.compile(r"^\s*(\d+)")
 
 
+# Fuera de este rango la TRM es un error de digitacion (3486,37 -> 348637).
+TRM_MIN, TRM_MAX = Decimal(1000), Decimal(10000)
+_RE_MILES = {sep: re.compile(rf"^-?\d{{1,3}}(\{sep}\d{{3}})+$") for sep in ",."}
+
+
 class CapturaInvalida(ValueError):
     pass
+
+
+def normalizar_numero(valor: Any) -> str | None:
+    """Texto numerico con coma o punto decimal -> formato de Decimal.
+
+    Con los dos separadores, el ultimo es el decimal (3.486,37 y 3,486.37).
+    Uno solo y una vez es decimal (3486,37); repetido son miles (1.250.000).
+    None si los grupos de miles no son validos."""
+    t = re.sub(r"[\s$]", "", str(valor))
+    if "," in t and "." in t:
+        decimal = "," if t.rfind(",") > t.rfind(".") else "."
+    else:
+        sep = "," if "," in t else "."
+        decimal = sep if t.count(sep) == 1 else ("." if sep == "," else ",")
+    miles = "." if decimal == "," else ","
+    entero, *resto = t.split(decimal)
+    if len(resto) > 1 or (resto and miles in resto[0]):
+        return None
+    if miles in entero:
+        if not _RE_MILES[miles].match(entero):
+            return None
+        entero = entero.replace(miles, "")
+    return entero + ("." + resto[0] if resto else "")
 
 
 def _dec(valor: Any) -> Decimal | None:
@@ -98,13 +126,15 @@ def validar_captura(valores: Mapping[str, Any]) -> dict[str, Decimal | None]:
             continue
         if isinstance(valor, (bool, float)):
             raise CapturaInvalida(f"VALOR_INVALIDO:{campo}")  # float pierde precision: se exige texto
-        numero = _dec(str(valor).strip().replace(",", ""))
+        numero = _dec(normalizar_numero(valor))
         if numero is None:
             raise CapturaInvalida(f"VALOR_INVALIDO:{campo}")
         if numero.as_tuple().exponent < -regla["decimales"]:
             raise CapturaInvalida(f"DEMASIADOS_DECIMALES:{campo}")
         if campo == "M169" and numero <= 0:
             raise CapturaInvalida("TRM_NO_POSITIVA")
+        if campo == "M169" and not TRM_MIN <= numero <= TRM_MAX:
+            raise CapturaInvalida("TRM_FUERA_DE_RANGO")
         salida[campo] = numero
     return salida
 
@@ -194,6 +224,9 @@ def control_vss_iss(liquidaciones: Sequence[dict], iss_filas: Sequence[Mapping],
     return salida
 
 
+SERVICIO_ISS_INTERNACIONAL = "INTERNATIONAL SETTLEMENT"
+
+
 def advertencias_documentales(fecha: str, liquidaciones: Sequence[dict], iss_filas: Sequence[Mapping]) -> list[str]:
     avisos = []
     for liq in liquidaciones:
@@ -201,10 +234,14 @@ def advertencias_documentales(fecha: str, liquidaciones: Sequence[dict], iss_fil
             avisos.append(f"VSS entidad {liq['entidad']}: moneda de liquidacion {liq['moneda']}, se esperaba USD.")
         if liq["proc_date"] and liq["proc_date"] != fecha:
             avisos.append(f"VSS entidad {liq['entidad']}: PROC DATE {liq['proc_date']} distinta a la jornada {fecha}.")
-    for f in iss_filas:
+    # El PDF puede traer otros servicios de liquidacion (ej. "COLOMBIA VCSS NNSS
+    # (134) - Currency: COP", 10-12-2026): solo el internacional se liquida en
+    # USD y se compara con el VSS. Filas sin servicio = cargas anteriores a V59.
+    internacional = [f for f in iss_filas if f.get("servicio_liquidacion") in (None, SERVICIO_ISS_INTERNACIONAL)]
+    for f in internacional:
         if f.get("moneda") and str(f["moneda"]).strip() != "USD":
             avisos.append(f"International SS FTSRE {f.get('ftsre')}: moneda {f['moneda']}, se esperaba USD.")
-    fechas_iss = sorted({_fecha(f.get("fecha_valor")) for f in iss_filas} - {None})
+    fechas_iss = sorted({_fecha(f.get("fecha_valor")) for f in internacional} - {None})
     if fechas_iss and fechas_iss != [fecha]:
         avisos.append(f"International SS con fecha valor {', '.join(fechas_iss)}; la jornada es {fecha}.")
     return avisos
@@ -220,10 +257,43 @@ def _celda(valor: Decimal | None, formula: str, etiqueta: str, *, captura: bool 
             else "FALTA_TRM"}
 
 
-def calcular_liquidacion(capturas: Mapping[str, Mapping]) -> dict:
+# FTSRE del PDF International SS. En la hoja (Soportes Carga Masiva 10-12-2026,
+# VISA T194/T195; Cuadre credibanco 131126 L170/L171): "pdf" = monto de la
+# entidad emisora 9000737875 (DB positivo: 1.207.465,59 el 10-12) y "total
+# correo" = neto adquirente 1000804671 (CR positivo) - pdf (=296096.53-1207465.59).
+FTSRE_ADQUIRENTE = "1000804671"
+FTSRE_EMISOR = "9000737875"
+
+
+def valores_desde_iss(iss_filas: Sequence[Mapping]) -> dict[str, dict]:
+    """L170 (pdf) y L169 (total correo) tomados del PDF International SS en USD."""
+    def neto(ftsre):
+        filas = [f for f in iss_filas
+                 if str(f.get("ftsre") or "").strip() == ftsre
+                 and f.get("servicio_liquidacion") in (None, SERVICIO_ISS_INTERNACIONAL)
+                 and str(f.get("moneda") or "USD").strip() == "USD"]
+        montos = [_con_signo(f.get("monto_neto"), f.get("naturaleza")) for f in filas]
+        return None if not montos or any(m is None for m in montos) else sum(montos, CERO)
+
+    salida: dict[str, dict] = {}
+    emisor, adquirente = neto(FTSRE_EMISOR), neto(FTSRE_ADQUIRENTE)
+    if emisor is not None:
+        pdf = -emisor
+        salida["L170"] = {"valor": pdf, "formula": f"International SS FTSRE {FTSRE_EMISOR} (DB positivo)"}
+        if adquirente is not None:
+            salida["L169"] = {"valor": adquirente - pdf,
+                              "formula": f"International SS FTSRE {FTSRE_ADQUIRENTE} - pdf"}
+    return salida
+
+
+def calcular_liquidacion(capturas: Mapping[str, Mapping], desde_iss: Mapping[str, Mapping] | None = None) -> dict:
     """Celdas de la Plantilla. Un campo sin capturar vale 0, como la celda vacia en Excel,
-    salvo la TRM: sin TRM no se calcula ningun valor en COP."""
-    valor = {c: _dec((capturas.get(c) or {}).get("valor")) for c in CAMPOS_CAPTURA}
+    salvo la TRM: sin TRM no se calcula ningun valor en COP. El pdf (L170) y el total
+    del correo (L169) salen del International SS si no se digitaron (lo digitado manda)."""
+    desde_iss = desde_iss or {}
+    capturado = {c: _dec((capturas.get(c) or {}).get("valor")) for c in CAMPOS_CAPTURA}
+    valor = {c: capturado[c] if capturado[c] is not None else (desde_iss.get(c) or {}).get("valor")
+             for c in CAMPOS_CAPTURA}
     falta = [c for c, regla in CAMPOS_CAPTURA.items() if regla["requerido"] and valor[c] is None]
     usd = {c: (valor[c] if valor[c] is not None else CERO) for c in CAMPOS_CAPTURA}
     trm = valor["M169"]
@@ -248,9 +318,11 @@ def calcular_liquidacion(capturas: Mapping[str, Mapping]) -> dict:
 
     celdas = {}
     for c, regla in CAMPOS_CAPTURA.items():
-        celdas[c] = {"valor": _txt(valor[c]), "formula": "captura manual", "etiqueta": regla["etiqueta"],
-                     "unidad": regla["unidad"], "origen": "CAPTURA_MANUAL", "plantilla": regla["plantilla"],
-                     "estado": "CAPTURADO" if valor[c] is not None else "SIN_CAPTURA",
+        del_iss = capturado[c] is None and valor[c] is not None
+        celdas[c] = {"valor": _txt(valor[c]), "formula": desde_iss[c]["formula"] if del_iss else "captura manual",
+                     "etiqueta": regla["etiqueta"], "unidad": regla["unidad"],
+                     "origen": "ISS" if del_iss else "CAPTURA_MANUAL", "plantilla": regla["plantilla"],
+                     "estado": "DEL_ISS" if del_iss else "CAPTURADO" if valor[c] is not None else "SIN_CAPTURA",
                      "version": (capturas.get(c) or {}).get("version"),
                      "usuario": (capturas.get(c) or {}).get("usuario"),
                      "fecha": _fecha((capturas.get(c) or {}).get("fecha"))}
@@ -260,7 +332,9 @@ def calcular_liquidacion(capturas: Mapping[str, Mapping]) -> dict:
         "N170": _celda(n170, "=+L170*M169*-1", "Pdf en COP"),
         "N171": _celda(n171, "=+L171*M169*-1", "Total en COP"),
         "N172": _celda(n172, "=+L172*M169", "TII GOF en COP"),
-        "F5": _celda(n170, "=+N170", "017- VR. COMPENSACION VISA (196095001063, debito)"),
+        # Sin pdf (ni digitado ni del ISS) F5 queda pendiente, no en 0.
+        "F5": _celda(None if valor["L170"] is None else n170, "=+N170",
+                     "017- VR. COMPENSACION VISA (196095001063, debito)", sin_captura=valor["L170"] is None),
         "L161": _celda(l161, "=+N170", "Validacion canje internacional: cuenta"),
         "L163": _celda(l163, "=+L161+L162", "Validacion canje internacional: diferencia"),
         "M176": _celda(m176, "=+N171*-1", "Asiento 196095001063"),
@@ -322,7 +396,7 @@ def construir_conciliacion_visa(*, jornada: Mapping, vss_reportes: Sequence[Mapp
     vss = resumir_vss(vss_reportes, vss_detalle)
     hay_vss, hay_iss = bool(vss_reportes), bool(iss_filas)
     controles = control_vss_iss(vss["liquidaciones"], iss_filas, hay_vss=hay_vss, hay_iss=hay_iss)
-    liquidacion = calcular_liquidacion(capturas)
+    liquidacion = calcular_liquidacion(capturas, valores_desde_iss(iss_filas))
     calculado = not liquidacion["capturas_requeridas_faltantes"]
     cuentas, otra_fecha = comparar_asiento_host(
         liquidacion["asiento"], calculado=calculado, host_filas=host_filas, fecha=fecha,

@@ -16,6 +16,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from app.api.agente_router import router as agente_router
 from app.api.auth_router import router as auth_router
 from app.auth.session import COOKIE_NAME, read_session
 from app.core.auth_config import auth_settings
@@ -29,6 +30,7 @@ from app.repositories.cierre_credibanco import CierreCredibancoRepository
 from app.repositories.cierre_redeban import CierreRedebanRepository
 from app.repositories.conciliacion_visa import ConciliacionVisaRepository
 from app.core.conciliacion_visa import CapturaInvalida
+from app.repositories.plantilla_captura import CapturaPlantillaInvalida, PlantillaCapturaRepository
 from pydantic import BaseModel, Field
 from app.clients import minio_client
 from app.clients.parseo_client import parsear
@@ -54,6 +56,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Correlation-Id"],
 )
 app.include_router(auth_router)
+app.include_router(agente_router)
 
 
 @app.middleware("http")
@@ -164,6 +167,18 @@ def cierre_redeban(id_jornada: int):
         return resultado
 
 
+@app.get('/api/v1/jornadas/{id_jornada}/redeban-master')
+def redeban_master(id_jornada: int):
+    """Hoja REDEBAN MASTER (Soportes Carga Masiva) fila por fila: cada codigo PMD
+    con su cuenta, debito, credito (*-1), neto y cantidades - misma homologacion
+    que cierre-redeban. Vista "Mastercard - Formato PMD"."""
+    with connection() as c:
+        resultado = CierreRedebanRepository(c).hoja_master(id_jornada)
+        if resultado is None:
+            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
+        return resultado
+
+
 @app.get('/api/v1/jornadas/{id_jornada}/conciliacion-visa')
 def conciliacion_visa(id_jornada: int):
     """Liquidacion VISA de la Plantilla Maestra (fila 5 y filas 161-181) con
@@ -196,6 +211,37 @@ def capturar_visa(id_jornada: int, captura: CapturaVisa, request: Request):
             raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
     with connection() as c:
         return ConciliacionVisaRepository(c).ejecutar(id_jornada)
+
+
+class CapturaPlantilla(BaseModel):
+    # Claves "<fila><D|C|R>" de la hoja VISA (p. ej. "4C"); valores como texto. null borra.
+    valores: dict[str, str | None]
+    observacion: str | None = Field(default=None, max_length=500)
+
+
+@app.get('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
+def plantilla_capturas(id_jornada: int):
+    """Valores digitados en la Plantilla Maestra para filas sin fuente automatica."""
+    with connection() as c:
+        resultado = PlantillaCapturaRepository(c).listar(id_jornada)
+        if resultado is None:
+            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
+        return resultado
+
+
+@app.post('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
+def capturar_plantilla(id_jornada: int, captura: CapturaPlantilla, request: Request):
+    """Guarda debito/credito digitados; cada cambio es una version nueva."""
+    with connection() as c:
+        try:
+            existe = PlantillaCapturaRepository(c).guardar(
+                id_jornada, captura.valores, request.state.usuario, captura.observacion)
+        except CapturaPlantillaInvalida as e:
+            raise HTTPException(422, str(e))
+        if not existe:
+            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
+    with connection() as c:
+        return PlantillaCapturaRepository(c).listar(id_jornada)
 
 
 @app.get('/api/v1/archivos/{id_archivo}/errores')

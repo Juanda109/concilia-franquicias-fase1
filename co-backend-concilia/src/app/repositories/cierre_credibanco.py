@@ -68,7 +68,8 @@ class CierreCredibancoRepository:
             incidencias_pmpd1322 = pmrd8000 = None
             if "PMPD1322" in batch:
                 cur.execute(
-                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe
+                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe, o.fecha_operacion,
+                              SUBSTRING(i.numero_tarjeta FROM '^[0-9]{6}') AS bin
                        FROM CON_PMPD1322_INCIDENCIA i
                        JOIN CON_PMPD1322_OPERACION o ON o.id_incidencia = i.id_pmpd1322_incidencia
                        WHERE i.id_archivo=%s ORDER BY i.numero_linea""",
@@ -98,6 +99,16 @@ class CierreCredibancoRepository:
             h_ids = [ids[t] for t in ("HA22", "HA26", "HA32") if t in ids]
 
             canje, depo, carta, host, evidencia_l6 = [], [], [], [], []
+            cmi_ha22 = None
+
+            if "HA22" in ids:
+                # F90 de la plantilla: haber de la cuenta 299095839 con clave CMI.
+                cur.execute(
+                    """SELECT COALESCE(SUM(haber), 0) AS cmi FROM CON_HA22_RESULTADO
+                       WHERE id_archivo = %(id)s AND TRIM(nucta) = '299095839' AND TRIM(clacon) = 'CMI'""",
+                    {"id": ids["HA22"]},
+                )
+                cmi_ha22 = cur.fetchone()["cmi"]
 
             if c_ids:
                 cur.execute(
@@ -157,6 +168,8 @@ class CierreCredibancoRepository:
                               SUM(valor_fotocopias) AS valor_fotocopias,
                               SUM(valor_red) AS valor_red,
                               SUM(valor_total) AS valor_total,
+                              SUM(valor_incoming) AS valor_recibido,
+                              SUM(valor_outgoing) AS valor_enviado,
                               COUNT(*) FILTER (WHERE valor_proceso IS NULL)::integer AS nulos_proceso,
                               COUNT(*) FILTER (WHERE valor_financiacion IS NULL)::integer AS nulos_financiacion,
                               COUNT(*) FILTER (WHERE valor_fotocopias IS NULL)::integer AS nulos_fotocopias,
@@ -237,4 +250,5 @@ class CierreCredibancoRepository:
             id_pmpd1322=batch["PMPD1322"]["id_archivo"] if "PMPD1322" in batch else None,
             pmrd8000=pmrd8000,
             id_pmrd8000=batch["PMRD8000"]["id_archivo"] if "PMRD8000" in batch else None,
+            cmi_ha22=cmi_ha22,
         )

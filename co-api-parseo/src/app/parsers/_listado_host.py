@@ -1,6 +1,8 @@
 """Lectura comun de los listados Host de texto (spool de impresora) PMPD1322 y
 PMRD8000, con las mismas validaciones de entrada que el resto de parsers:
-ARCHIVO_VACIO si no hay contenido y HEADER_INVALIDO si el archivo no es un
+ARCHIVO_VACIO si no hay contenido (los listados de incidencias PMPD1322 lo
+toman antes como dia sin incidencias, ver pmpd1322._sin_incidencias) y
+HEADER_INVALIDO si el archivo no es un
 listado de texto (ej. se cargo un Excel o un PDF en el insumo equivocado).
 Los NUL se convierten en espacios antes de leer: Postgres no acepta NUL en
 columnas de texto y nunca deben llegar a los resultados ni a los errores."""

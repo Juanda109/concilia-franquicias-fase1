@@ -162,7 +162,10 @@ def test_catalogo_real_estructura():
     from app.repositories.cierre_redeban import _cargar_estructura, _cargar_inventario_host
     cat = _cargar_estructura()
     filas = [dict(zip(cat["columnas"], f)) for f in cat["filas"]]
-    assert len(filas) == 3248
+    assert len(filas) == 3250
+    # V2: comision de intercambio de las operaciones DCC, tomada de la hoja MASTER REDEBAN del 10-12-2026.
+    dcc_b = [(f["fila"], f["cuenta"], f["codigo_pmd"]) for f in filas if f["tipo"] == "B" and f["fila"] in (3254, 3255)]
+    assert dcc_b == [(3254, "299095883", "1.2.1.8.74"), (3255, "299095883", "1.2.1.8.420")]
     assert [f["fila"] for f in filas if f["tipo_inconsistente"]] == [1371, 1640, 3110, 3111]
     assert sum(1 for f in filas if f["manual"]) == 10
     assert len(_cargar_inventario_host()) == 31
