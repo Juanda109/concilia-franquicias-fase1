@@ -1,5 +1,0 @@
--- V63: la REFE (columna E) de la devolucion de ventas (filas 16-23) se puede
--- digitar cuando el MPLC5434 no trae la operacion original. LADO 'R' = REFE en
--- DDMMAA sin cero inicial (251126, 31126). Solo amplia el CHECK.
-ALTER TABLE CON_PLANTILLA_CAPTURA_MANUAL DROP CONSTRAINT IF EXISTS CK_CON_PLANTILLA_CAPTURA_LADO;
-ALTER TABLE CON_PLANTILLA_CAPTURA_MANUAL ADD CONSTRAINT CK_CON_PLANTILLA_CAPTURA_LADO CHECK (LADO IN ('D','C','R'));

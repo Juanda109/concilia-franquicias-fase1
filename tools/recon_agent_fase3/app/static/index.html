@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Asistente de Conciliación | Concilia</title>
+  <style>
+    :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#142c50;background:#f3f6f9;font-synthesis:none;--navy:#11184b;--blue:#153e96;--teal:#18c9c3;--line:#dbe2eb;--muted:#687891}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#fff 0,#f3f6f9 58%)}
+    button,textarea,select{font:inherit}
+    button{cursor:pointer}
+    header{height:66px;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100vw - 1020px)/2));box-shadow:0 2px 12px rgba(17,24,75,.14)}
+    .brand{display:flex;align-items:center;gap:11px;font-weight:750;letter-spacing:.02em;font-size:17px}
+    .mark{width:35px;height:35px;border-radius:11px;background:linear-gradient(145deg,#19d4c9,#42f0c9);color:var(--navy);display:grid;place-items:center;font-size:18px;font-weight:800;box-shadow:0 4px 12px rgba(24,201,195,.2)}
+    .head-right{display:flex;gap:14px;align-items:center;color:#dce7fa;font-size:12px}
+    .status{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid rgba(255,255,255,.19);border-radius:999px;background:rgba(255,255,255,.08)}
+    .dot{width:8px;height:8px;border-radius:50%;background:#e1ae36;box-shadow:0 0 0 3px rgba(255,255,255,.08)}
+    main{width:min(100% - 36px,900px);margin:34px auto 30px}
+    .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:20px}
+    h1{font-size:29px;letter-spacing:-.035em;line-height:1.15;margin:0 0 8px;color:var(--navy)}
+    .subtitle{margin:0;color:#52647e;line-height:1.55;font-size:14px}
+    .limit{max-width:250px;padding:10px 13px;border:1px solid #d5e8e8;border-left:3px solid var(--teal);background:#f5ffff;color:#385a67;font-size:12px;line-height:1.5;border-radius:4px 10px 10px 4px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 8px 26px rgba(20,44,80,.055)}
+    .conversation-card{overflow:hidden}
+    .conversation-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 20px;border-bottom:1px solid #e8edf2;background:linear-gradient(90deg,#fff,#fbfcfe)}
+    .conversation-title{display:flex;align-items:center;gap:11px}
+    .assistant-mark{width:36px;height:36px;border-radius:12px;background:#e7fbf9;color:#087d7c;display:grid;place-items:center;font-size:17px;font-weight:800}
+    .conversation-title strong{display:block;font-size:13px;color:var(--navy)}
+    .conversation-title small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+    .conversation-hint{font-size:11px;color:#7c899a}
+    #conversation{height:min(57vh,550px);min-height:360px;padding:24px;overflow:auto;display:flex;flex-direction:column;gap:19px;scroll-behavior:smooth;background:linear-gradient(180deg,#fbfcfe 0%,#fff 18%)}
+    #conversation::-webkit-scrollbar{width:9px}
+    #conversation::-webkit-scrollbar-thumb{background:#cbd6e2;border:2px solid #fff;border-radius:99px}
+    .welcome{margin:auto;max-width:600px;text-align:center;padding:22px 0}
+    .welcome-icon{width:57px;height:57px;margin:0 auto 16px;border-radius:19px;background:linear-gradient(145deg,#e2fbf9,#eef3ff);color:#087d7c;display:grid;place-items:center;font-size:27px;box-shadow:0 8px 20px rgba(18,107,135,.08)}
+    .welcome h2{margin:0 0 8px;font-size:22px;letter-spacing:-.02em;color:var(--navy)}
+    .welcome p{margin:0;color:#62738a;line-height:1.6;font-size:13px}
+    .suggestions{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:20px}
+    .suggestion{border:1px solid #d5e0ec;background:#fff;color:#234a79;border-radius:12px;padding:10px 13px;font-size:12px;line-height:1.35;transition:transform .15s,border-color .15s,background .15s}
+    .suggestion:hover{background:#f2fbfb;border-color:#83d8d4;transform:translateY(-1px)}
+    .message{max-width:min(82%,680px);display:flex;flex-direction:column;gap:6px;animation:rise .18s ease-out}
+    @keyframes rise{from{opacity:.5;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+    .message.user{align-self:flex-end;align-items:flex-end}
+    .message.assistant{align-self:flex-start}
+    .who{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:650;color:#718098;padding:0 3px}
+    .assistant .who::before{content:"✦";display:grid;place-items:center;width:17px;height:17px;border-radius:6px;background:#e7fbf9;color:#087d7c;font-size:10px}
+    .user .who::before{content:"T";display:grid;place-items:center;width:17px;height:17px;border-radius:6px;background:#e9edff;color:#28489a;font-size:10px}
+    .bubble{padding:13px 16px;border-radius:15px;background:#f0f4f8;line-height:1.62;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#243b5a}
+    .user .bubble{background:var(--blue);color:#fff;border-bottom-right-radius:5px;box-shadow:0 5px 14px rgba(21,62,150,.12)}
+    .assistant .bubble{border:1px solid #e2e8ef;background:#fff;border-bottom-left-radius:5px;box-shadow:0 3px 10px rgba(20,44,80,.035)}
+    .sources{display:grid;gap:7px;margin-top:4px;width:100%}
+    .message-meta{font-size:10px;color:#718398;padding:2px 4px;line-height:1.4}
+    .source{display:block;text-decoration:none;color:#155587;background:#f8fafc;border:1px solid #e1e8ef;padding:10px 12px;border-radius:10px;font-size:12px;transition:border-color .15s,background .15s}
+    .source:hover{border-color:#9bbbd5;background:#f0f7fc}
+    .source small{display:block;color:#687d92;margin-top:4px}
+    .composer{margin-top:13px;padding:10px;display:flex;gap:10px;align-items:flex-end;border-radius:14px;transition:border-color .15s,box-shadow .15s}
+    .composer:focus-within{border-color:#8bd8d4;box-shadow:0 0 0 3px rgba(24,201,195,.12),0 8px 26px rgba(20,44,80,.055)}
+    textarea{resize:vertical;min-height:50px;max-height:170px;flex:1;border:0;border-radius:10px;padding:14px 13px;font:inherit;color:#172b4d;line-height:1.45;outline:none;background:#fff}
+    textarea::placeholder{color:#8b98a9}
+    .send{height:46px;min-width:108px;border:0;border-radius:10px;background:var(--navy);color:#fff;font-weight:650;padding:0 17px;transition:background .15s,transform .15s}
+    .send:hover{background:#252d70;transform:translateY(-1px)}
+    .send:disabled{opacity:.55;cursor:wait;transform:none}
+    .below{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:9px 3px 0;color:#718398;font-size:10px}
+    .clear{border:0;background:none;color:#36568a;padding:4px;font-size:11px}
+    .clear:hover{text-decoration:underline}
+    .alert{margin:0 0 12px;padding:11px 13px;border:1px solid #f0dda7;border-radius:10px;background:#fff9e9;color:#624a13;font-size:12px;line-height:1.5}
+    .synthetic-lab{margin:22px 0 14px;padding:18px 20px;border-left:4px solid var(--teal)}
+    .synthetic-lab h2{font-size:16px;margin:0 0 6px;color:var(--navy)}
+    .synthetic-lab p{font-size:12px;line-height:1.55;color:#53677d;margin:0 0 13px}
+    .synthetic-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+    .synthetic-controls label{display:grid;gap:6px;font-size:11px;color:#53677d;min-width:min(100%,320px)}
+    .synthetic-controls select{height:42px;border:1px solid #cbd7e2;border-radius:9px;padding:0 11px;color:#172b4d;background:#fff;font:inherit}
+    .synthetic-result{margin-top:13px;padding:15px;background:#f3f8fb;border:1px solid #e1ebf0;border-radius:10px;white-space:pre-wrap;font-size:12px;line-height:1.65;color:#172b4d}
+    .hidden{display:none}
+    @media(max-width:650px){
+      header{height:59px;padding:0 15px}.head-right{font-size:10px}.status{padding:7px 9px}
+      main{width:calc(100% - 20px);margin:22px auto}
+      .intro{display:block;margin-bottom:15px}.limit{max-width:none;margin-top:12px}
+      h1{font-size:24px}.conversation-head{padding:12px 14px}.conversation-hint{display:none}
+      #conversation{height:56vh;min-height:315px;padding:15px;gap:15px}
+      .welcome{padding:14px 0}.welcome h2{font-size:20px}.suggestions{gap:7px}.suggestion{padding:9px 10px}
+      .message{max-width:95%}.bubble{padding:11px 13px;font-size:12px}.composer{padding:7px;gap:6px}.send{min-width:76px;padding:0 11px}
+      .below{align-items:flex-start;line-height:1.5}.below span{max-width:70%}
+    }
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><div class="mark" aria-hidden="true">C</div><span>Concilia</span></div>
+    <div class="head-right">
+      <span class="status" id="serviceStatus" role="status"><span class="dot" id="statusDot"></span><span id="statusText">Verificando servicio…</span></span>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <h1>Asistente de conciliación</h1>
+        <p class="subtitle">Revisa diferencias entre franquicia y Host, identifica evidencia faltante y consulta las reglas del cruce.</p>
+      </div>
+      <div class="limit">Asistente de análisis. No certifica conciliaciones ni contabiliza movimientos.</div>
+    </section>
+    <div id="serviceAlert" class="alert hidden" role="alert"></div>
+    <section class="card conversation-card" aria-label="Conversación con el agente">
+      <div class="conversation-head">
+        <div class="conversation-title"><div class="assistant-mark" aria-hidden="true">✦</div><div><strong>Agente conversacional</strong><small>Conciliación · reglas · evidencia</small></div></div>
+        <span class="conversation-hint">Escribe como hablarías con tu equipo</span>
+      </div>
+      <div id="conversation" aria-live="polite" aria-relevant="additions text">
+        <div class="welcome" id="welcome">
+          <div class="welcome-icon" aria-hidden="true">✦</div>
+          <h2>¿Qué necesitas revisar?</h2>
+          <p>Cuéntame qué diferencia estás revisando o qué evidencia necesitas verificar.</p>
+          <div class="suggestions">
+            <button class="suggestion" type="button" data-scenario="amount_mismatch">¿Qué reviso si los importes de franquicia y Host no coinciden?</button>
+            <button class="suggestion" type="button" data-scenario="missing_host_evidence">¿Cómo verifico si falta evidencia de Host?</button>
+            <button class="suggestion" type="button" data-scenario="opposite_sign">¿Cómo distingo un reverso de una diferencia de signo?</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <form class="card composer" id="chatForm">
+      <label for="messageInput" class="hidden">Escribe tu consulta</label>
+      <textarea id="messageInput" maxlength="8000" rows="1" placeholder="Escribe tu consulta en lenguaje natural…" required></textarea>
+      <button class="send" id="sendButton" type="submit">Enviar</button>
+    </form>
+    <div class="below">
+      <span>El historial queda en esta pestaña y se borra al recargarla. No se guarda en el servidor.</span>
+      <button class="clear" id="clearButton" type="button">Limpiar conversación</button>
+    </div>
+    <section id="syntheticLab" class="card synthetic-lab hidden" aria-label="Laboratorio sintético complementario">
+      <h2>Pruebas guiadas de excepciones (sintéticas)</h2>
+      <p>La conversación es el canal principal. Este laboratorio la complementa con fixtures inventados para probar decisiones sobre hipótesis. No consulta Azure, no consume tokens y no analiza la jornada ni la fila abierta en Concilia.</p>
+      <div class="synthetic-controls">
+        <label for="syntheticScenario">Escenario de prueba<select id="syntheticScenario"></select></label>
+        <button class="send" id="syntheticRun" type="button">Analizar escenario</button>
+      </div>
+      <div id="syntheticResult" class="synthetic-result hidden" role="status" aria-live="polite"></div>
+      <div id="syntheticActions" class="synthetic-controls"></div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const form=document.getElementById("chatForm");
+      const input=document.getElementById("messageInput");
+      const conversation=document.getElementById("conversation");
+      const sendButton=document.getElementById("sendButton");
+      const welcome=document.getElementById("welcome");
+      const clearButton=document.getElementById("clearButton");
+      const alertBox=document.getElementById("serviceAlert");
+      const history=[];
+      let busy=false;
+      let syntheticReady=false;
+      const syntheticLab=document.getElementById("syntheticLab");
+      const syntheticScenario=document.getElementById("syntheticScenario");
+      const syntheticRun=document.getElementById("syntheticRun");
+      const syntheticResult=document.getElementById("syntheticResult");
+      const syntheticActions=document.getElementById("syntheticActions");
+
+      async function loadSyntheticLab(){
+        try{
+          const response=await fetch("/synthetic/scenarios",{cache:"no-store"});
+          if(!response.ok)return;
+          const data=await response.json();
+          if(data.mode!=="synthetic_local"||data.model_called!==false)return;
+          for(const scenario of data.cases||[]){
+            const option=document.createElement("option");
+            option.value=scenario.id;option.textContent=scenario.title;
+            syntheticScenario.appendChild(option);
+          }
+          if(syntheticScenario.options.length)syntheticLab.classList.remove("hidden");
+        }catch(error){}
+      }
+
+      syntheticRun.addEventListener("click",async()=>{
+        if(!syntheticScenario.value)return;
+        syntheticRun.disabled=true;syntheticResult.classList.remove("hidden");syntheticResult.textContent="Voy a revisar el ejemplo…";
+        syntheticActions.replaceChildren();
+        const scenarioOption=syntheticScenario.options[syntheticScenario.selectedIndex];
+        const scenarioPrompt=`Revisemos el escenario de práctica: ${scenarioOption.textContent} (${syntheticScenario.value}).`;
+        addMessage("user",scenarioPrompt);remember("user",scenarioPrompt);
+        try{
+          const response=await fetch("/synthetic/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scenario_id:syntheticScenario.value})});
+          const data=await response.json().catch(()=>({}));
+          if(!response.ok)throw new Error(data.detail||"No se pudo ejecutar el escenario.");
+          const hypothesis=(data.hypotheses||[])[0];
+          const conversationalReply=`Revisemos «${data.title}». ${(data.facts||[]).join(" ")} ${data.interpretation} ${hypothesis?"La hipótesis por ahora es: "+hypothesis.text:""} Es un escenario inventado: no consulté Azure ni la jornada de Concilia. ¿Quieres que miremos la evidencia que falta o los siguientes pasos?`;
+          addMessage("assistant",conversationalReply);remember("assistant",conversationalReply);
+          syntheticResult.textContent=[data.classification,data.title,data.scenario_note,"Hechos:",...(data.facts||[]).map(x=>"• "+x),"Interpretación: "+data.interpretation,"Evidencia faltante:",...(data.missing_evidence||[]).map(x=>"• "+x),"Verificaciones sugeridas:",...(data.recommended_checks||[]).map(x=>"• "+x),data.decision,"Azure: no consultado · Tokens: no consumidos · Costo: no aplica"].join("\n");
+          if(hypothesis){
+            const label=document.createElement("p");label.textContent="Hipótesis propuesta (pendiente de validación): "+hypothesis.text;syntheticActions.appendChild(label);
+            const agree=document.createElement("button");agree.type="button";agree.className="suggestion";agree.textContent="Estoy de acuerdo · preparar nivelación simulada";syntheticActions.appendChild(agree);
+            agree.addEventListener("click",async()=>{
+              agree.disabled=true;
+              try{
+                const previewResponse=await fetch("/synthetic/leveling/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scenario_id:data.scenario_id,hypothesis_id:hypothesis.id,agree_with_hypothesis:true})});
+                const preview=await previewResponse.json().catch(()=>({}));if(!previewResponse.ok)throw new Error(preview.detail||"No se pudo preparar la nivelación simulada.");
+                syntheticResult.textContent+="\n\nBORRADOR DE NIVELACIÓN — SINTÉTICO\nNo se determinó cuenta, importe ni asiento. Requiere regla aprobada, evidencia real y autorización humana.\n"+(preview.required_before_real_action||[]).map(x=>"• "+x).join("\n")+"\n\nNo se modificó la conciliación.";
+                const confirm=document.createElement("button");confirm.type="button";confirm.className="suggestion";confirm.textContent="Confirmar paso humano (simulación, sin ejecutar)";syntheticActions.appendChild(confirm);
+                confirm.addEventListener("click",async()=>{
+                  confirm.disabled=true;
+                  try{
+                    const confirmResponse=await fetch("/synthetic/leveling/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({draft_id:preview.draft_id,confirm_simulation:true})});
+                    const confirmation=await confirmResponse.json().catch(()=>({}));if(!confirmResponse.ok)throw new Error(confirmation.detail||"No se pudo confirmar la simulación.");
+                    syntheticResult.textContent+="\n"+confirmation.message+"\nEjecución: "+confirmation.execution+".";
+                  }catch(error){syntheticResult.textContent+="\n"+(error.message||"Falló la confirmación sintética.");}
+                });
+              }catch(error){syntheticResult.textContent+="\n"+(error.message||"Falló la propuesta sintética.");agree.disabled=false;}
+            });
+          }
+        }catch(error){syntheticResult.textContent=error.message||"Falló la consulta sintética.";}
+        finally{syntheticRun.disabled=false;}
+      });
+
+      function addMessage(role,text,sources=[],usage=null,status=null) {
+        welcome.classList.add("hidden");
+        const wrapper=document.createElement("article");
+        wrapper.className="message "+role;
+        const who=document.createElement("div");
+        who.className="who";
+        who.textContent=role==="user"?"Tú":"Agente";
+        const bubble=document.createElement("div");
+        bubble.className="bubble";
+        bubble.textContent=text;
+        wrapper.append(who,bubble);
+        if(sources.length){
+          const list=document.createElement("div");
+          list.className="sources";
+          sources.forEach(source=>{
+            const link=document.createElement("a");
+            link.className="source";
+            let safeUri="";
+            try{
+              const parsed=new URL(source.uri,window.location.href);
+              if(parsed.protocol==="https:")safeUri=parsed.href;
+            }catch(error){}
+            if(safeUri){
+              link.href=safeUri;
+              link.target="_blank";
+              link.rel="noopener noreferrer";
+            }
+            link.textContent=source.title||source.id||"Fuente";
+            const meta=document.createElement("small");
+            meta.textContent="Versión "+(source.version||"sin dato")+" · "+(source.status||"estado no indicado");
+            link.appendChild(meta);
+            list.appendChild(link);
+          });
+          wrapper.appendChild(list);
+        }
+        if(role==="assistant"&&(usage||status)){
+          const meta=document.createElement("div");
+          meta.className="message-meta";
+          const details=[];
+          if(status==="model_response_unverified")details.push("Respuesta del modelo; valida con las fuentes");
+          if(usage&&usage.total_tokens!=null)details.push(usage.total_tokens+" tokens");
+          if(usage&&usage.cost_usd!=null)details.push("USD "+usage.cost_usd);
+          meta.textContent=details.join(" · ");
+          if(details.length)wrapper.appendChild(meta);
+        }
+        conversation.appendChild(wrapper);
+        conversation.scrollTop=conversation.scrollHeight;
+      }
+
+      function remember(role,content) {
+        history.push({role,content:String(content||"").slice(0,2000)});
+        if(history.length>8)history.splice(0,history.length-8);
+      }
+
+      async function submitMessage(text) {
+        const message=text.trim();
+        if(!message||busy)return;
+        busy=true;
+        sendButton.disabled=true;
+        input.disabled=true;
+        alertBox.classList.add("hidden");
+        addMessage("user",message.replace(/ \((amount_mismatch|missing_host_evidence|opposite_sign)\)$/, ""));
+        const recent=history.slice(-8);
+        const pending=document.createElement("article");
+        pending.className="message assistant";
+        const pendingWho=document.createElement("div");
+        pendingWho.className="who";
+        pendingWho.textContent="Agente";
+        const pendingBubble=document.createElement("div");
+        pendingBubble.className="bubble";
+        pendingBubble.textContent="Dame un momento; reviso lo que tenemos…";
+        pending.append(pendingWho,pendingBubble);
+        conversation.appendChild(pending);
+        conversation.scrollTop=conversation.scrollHeight;
+        try{
+          const response=await fetch("/chat",{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({message,history:recent,consent_memory:false})
+          });
+          const data=await response.json().catch(()=>({}));
+          pending.remove();
+          if(!response.ok){
+            addMessage("assistant",data.detail||"No fue posible completar la consulta.");
+            remember("user",message);
+            remember("assistant",data.detail||"Error de consulta.");
+          }else{
+            addMessage("assistant",data.answer||"No llegó una respuesta textual.",data.sources||[],data.usage||null,data.status||null);
+            remember("user",message);
+            remember("assistant",data.answer||"");
+            if(data.status==="llm_not_configured"){
+              alertBox.textContent="El servicio de búsqueda está disponible. La generación con IA está pendiente de configurar el proxy aprobado.";
+              alertBox.classList.remove("hidden");
+            }
+          }
+        }catch(error){
+          pending.remove();
+          const errorText="No pude conectar con el servicio. Verifica que la API esté activa e inténtalo de nuevo.";
+          addMessage("assistant",errorText);
+          remember("user",message);
+          remember("assistant",errorText);
+        }finally{
+          busy=false;
+          sendButton.disabled=false;
+          input.disabled=false;
+          input.value="";
+          input.focus();
+          conversation.scrollTop=conversation.scrollHeight;
+        }
+      }
+
+      form.addEventListener("submit",event=>{
+        event.preventDefault();
+        submitMessage(input.value);
+      });
+      input.addEventListener("keydown",event=>{
+        if(event.key==="Enter"&&!event.shiftKey){
+          event.preventDefault();
+          form.requestSubmit();
+        }
+      });
+      document.querySelectorAll(".suggestion").forEach(button=>{
+        button.addEventListener("click",()=>{
+          const question=button.textContent;
+          const scenario=button.dataset.scenario;
+          submitMessage(syntheticReady && scenario ? question+" ("+scenario+")" : question);
+        });
+      });
+      clearButton.addEventListener("click",()=>{
+        history.length=0;
+        conversation.querySelectorAll(".message").forEach(node=>node.remove());
+        welcome.classList.remove("hidden");
+        alertBox.classList.add("hidden");
+        input.focus();
+      });
+      fetch("/health").then(r=>r.json()).then(data=>{
+        const text=document.getElementById("statusText");
+        const dot=document.getElementById("statusDot");
+        if(data.status==="ok"){
+          syntheticReady=data.synthetic_analysis_ready===true;
+          if(data.simulation){text.textContent="Modo sintético local";dot.style.background="#1b8f8a";}
+          else if(data.llm_ready){text.textContent="IA configurada";dot.style.background="#238636";}
+          else{text.textContent="Búsqueda disponible · IA pendiente";dot.style.background="#d58b00";}
+        }else{throw new Error("Servicio no disponible");}
+      }).catch(()=>{
+        document.getElementById("statusText").textContent="Servicio no disponible";
+        document.getElementById("statusDot").style.background="#c73737";
+      });
+      loadSyntheticLab();
+    })();
+  </script>
+</body>
+</html>

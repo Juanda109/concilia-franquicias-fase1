@@ -1,2 +1,0 @@
-# Los scripts de shell se ejecutan dentro de contenedores Linux: siempre LF.
-*.sh text eol=lf
