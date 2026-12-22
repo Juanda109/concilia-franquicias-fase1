@@ -14,9 +14,12 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
-# Solo el bloque "CUADRE CANJE ENVIADO" (filas 4-29 de la hoja) se puede digitar
-# cuando no hay lógica de extracción; el resto de la plantilla es solo calculado.
+# Se pueden digitar las filas sin logica de extraccion de "CUADRE CANJE ENVIADO"
+# (filas 4-29 de la hoja) y de "CUADRE CANJE MANUAL" (filas 42-54); el resto de
+# la plantilla es solo calculado.
 FILA_MIN, FILA_MAX = 4, 29
+FILAS_CANJE_MANUAL = range(42, 55)
+FILAS_CAPTURABLES = frozenset(range(FILA_MIN, FILA_MAX + 1)) | frozenset(FILAS_CANJE_MANUAL)
 FILAS_REFE = range(16, 24)  # devolucion de ventas: REFE = fecha original de la operacion
 _RE_CLAVE = re.compile(r"^(\d{1,3})([DCR])$")
 
@@ -32,7 +35,7 @@ def validar_captura_plantilla(valores: Mapping[str, Any]) -> dict[tuple[int, str
     salida: dict[tuple[int, str], Decimal | None] = {}
     for clave, valor in valores.items():
         m = _RE_CLAVE.match(str(clave).strip().upper())
-        if not m or not FILA_MIN <= int(m.group(1)) <= FILA_MAX:
+        if not m or int(m.group(1)) not in FILAS_CAPTURABLES:
             raise CapturaPlantillaInvalida(f"CELDA_NO_CAPTURABLE:{clave}")
         llave = (int(m.group(1)), m.group(2))
         if llave[1] == "R" and llave[0] not in FILAS_REFE:

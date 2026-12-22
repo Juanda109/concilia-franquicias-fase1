@@ -12,6 +12,11 @@ def test_claves_fila_lado_y_borrado():
                  (29, "D"): None, (5, "C"): None}
 
 
+def test_filas_del_cuadre_canje_manual():
+    assert validar_captura_plantilla({"42D": "1500", "54C": "-20.5", "48D": ""}) == \
+        {(42, "D"): Decimal("1500"), (54, "C"): Decimal("-20.5"), (48, "D"): None}
+
+
 def test_refe_de_devolucion_de_ventas():
     assert validar_captura_plantilla({"18R": "251126", "16R": "031126", "17R": ""}) == \
         {(18, "R"): Decimal("251126"), (16, "R"): Decimal("31126"), (17, "R"): None}
@@ -26,7 +31,9 @@ def test_refe_de_devolucion_de_ventas():
     ({"18R": 251126.0}, "REFE_INVALIDA"),
     ({"3D": "1"}, "CELDA_NO_CAPTURABLE"),
     ({"30C": "1"}, "CELDA_NO_CAPTURABLE"),
-    ({"48D": "1"}, "CELDA_NO_CAPTURABLE"),
+    ({"41D": "1"}, "CELDA_NO_CAPTURABLE"),
+    ({"55D": "1"}, "CELDA_NO_CAPTURABLE"),
+    ({"48R": "251126"}, "CELDA_NO_CAPTURABLE"),
     ({"4X": "1"}, "CELDA_NO_CAPTURABLE"),
     ({"4D": 1.5}, "VALOR_INVALIDO"),
     ({"4D": "abc"}, "VALOR_INVALIDO"),
