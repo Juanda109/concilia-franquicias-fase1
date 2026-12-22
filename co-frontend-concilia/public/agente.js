@@ -131,6 +131,42 @@ async function chatLeerEventos(r, alRecibir) {
   }
 }
 
+// Una consulta a POST /agente/chat (NDJSON). La comparten el chat de "Agente IA"
+// y el agente integral de Conciliación; cada uno pinta la respuesta a su manera.
+async function consultarAgente(historial, fechaContable, signal, al) {
+  let respuesta = '';
+  let error = null;
+  let terminado = false;
+  try {
+    const r = await apiFetch(`${API}/agente/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mensajes: historial.slice(-CHAT_MAX_MENSAJES), fechaContable }),
+      signal,
+    });
+    if (!r.ok) {
+      error = await chatMensajeDeError(r);
+    } else {
+      await chatLeerEventos(r, (ev) => {
+        if (ev.tipo === 'texto') {
+          respuesta += ev.texto;
+          al.texto(respuesta);
+        } else if (ev.tipo === 'estado') {
+          al.estado(ev.texto);
+        } else if (ev.tipo === 'error') {
+          error = ev.mensaje;
+        } else if (ev.tipo === 'fin') {
+          terminado = true;
+        }
+      });
+      if (!terminado && !error) error = 'La respuesta se interrumpió. Intenta de nuevo.';
+    }
+  } catch {
+    if (!signal.aborted) error = 'Se perdió la conexión con el agente. Intenta de nuevo.';
+  }
+  return { respuesta, error };
+}
+
 async function preguntarAgente(pregunta) {
   const texto = pregunta.trim();
   if (!texto) return;
@@ -144,40 +180,16 @@ async function preguntarAgente(pregunta) {
   chatBurbuja('usuario', texto);
   el('chatEstado').textContent = 'Pensando…';
 
-  let respuesta = '';
   let burbuja = null;
-  let error = null;
-  let terminado = false;
-  try {
-    const r = await apiFetch(`${API}/agente/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mensajes: historial.slice(-CHAT_MAX_MENSAJES), fechaContable: jornadaActual?.fechaContable ?? null }),
-      signal: control.signal,
-    });
-    if (!r.ok) {
-      error = await chatMensajeDeError(r);
-    } else {
-      await chatLeerEventos(r, (ev) => {
-        if (ev.tipo === 'texto') {
-          respuesta += ev.texto;
-          burbuja ??= chatBurbuja('agente', '');
-          burbuja.innerHTML = mdHtml(respuesta);
-          el('chatEstado').textContent = '';
-          chatAlFinal(false);
-        } else if (ev.tipo === 'estado') {
-          el('chatEstado').textContent = ev.texto;
-        } else if (ev.tipo === 'error') {
-          error = ev.mensaje;
-        } else if (ev.tipo === 'fin') {
-          terminado = true;
-        }
-      });
-      if (!terminado && !error) error = 'La respuesta se interrumpió. Intenta de nuevo.';
-    }
-  } catch {
-    if (!control.signal.aborted) error = 'Se perdió la conexión con el agente. Intenta de nuevo.';
-  }
+  const { respuesta, error } = await consultarAgente(historial, jornadaActual?.fechaContable ?? null, control.signal, {
+    texto: (acumulado) => {
+      burbuja ??= chatBurbuja('agente', '');
+      burbuja.innerHTML = mdHtml(acumulado);
+      el('chatEstado').textContent = '';
+      chatAlFinal(false);
+    },
+    estado: (t) => { el('chatEstado').textContent = t; },
+  });
   if (chatControl === control) chatControl = null;
   if (!chatControl) {
     el('chatEnviar').hidden = false;
@@ -279,3 +291,259 @@ el('chatMensajes').addEventListener('click', (e) => {
   if (ejemplo) void preguntarAgente(ejemplo.textContent);
 });
 el('logoutButton').addEventListener('click', nuevaConversacion);
+
+// ---- Agente integral de conciliación (vista Plantilla Maestra) ----
+// Panel de la rama feature/concilia-exportacion-unificada ("Asistencia para la
+// conciliación"), conectado al mismo agente de /agente/chat: un modelo real con
+// herramientas de solo lectura. Se le pasa el alcance elegido con las partidas
+// que el analista ve en pantalla; el agente puede consultar Host e insumos por su
+// cuenta. No hay modo sintético: la rama lo resolvía con datos ficticios.
+// La conversación y la revisión del analista viven solo en esta página.
+const INTEGRAL_PREGUNTAS = {
+  jornada: ['¿Por qué no cuadra la conciliación?', '¿Qué cuentas presentan diferencias?', '¿Qué evidencias faltan?', '¿Qué debo revisar para cerrar la jornada?'],
+  bloque: ['¿Qué explica el total de este canje?', '¿Qué filas no tienen fuente o faltan por digitar?', '¿Qué cuentas presentan diferencias?'],
+  cuenta: ['¿Por qué cuadra o no esta cuenta?', '¿Qué movimientos Host y franquicia sustentan el saldo?', '¿Qué reglas y evidencias faltan?'],
+  concepto: ['¿Cómo se calculó este concepto?', '¿Qué registros sustentan el importe?'],
+};
+const INTEGRAL_MAX_CONTEXTO = 3900; // el backend acepta hasta 4.000 caracteres en la pregunta
+const INTEGRAL_MAX_PARTIDAS = 60;
+
+const integral = { jornada: null, alcance: 'jornada', filtro: '', mensajes: [], historial: [], control: null, abierto: false };
+
+function integralReiniciarSiCambioJornada() {
+  if (integral.jornada === idJornadaConciliacion) return;
+  integral.control?.abort();
+  Object.assign(integral, { jornada: idJornadaConciliacion, mensajes: [], historial: [], control: null });
+}
+
+function integralOpcionesBloque() {
+  return segmentosPlantilla(filasPlantillaActual).filter((s) => s.tipo === 'bloque')
+    .map((s, i) => `<option value="${esc(s.t.clave)}"${integral.filtro === s.t.clave ? ' selected' : ''}>${String(i + 1).padStart(2, '0')} · ${esc(tituloBloquePlantilla(s.t))}</option>`).join('');
+}
+
+function integralPanelHtml() {
+  integralReiniciarSiCambioJornada();
+  const a = integral.alcance;
+  const filtro = a === 'bloque'
+    ? `<select id="integralFiltroBloque" class="select" onchange="integralCambiarFiltro(this.value)">${integralOpcionesBloque()}</select>`
+    : `<input id="integralFiltro" class="search" maxlength="100" autocomplete="off" ${a === 'jornada' ? 'disabled' : ''}
+        placeholder="${a === 'cuenta' ? 'Ej. 299095302' : a === 'concepto' ? 'Ej. devolucion ventas' : 'Toda la jornada'}"
+        value="${a === 'jornada' ? '' : esc(integral.filtro)}" oninput="integralCambiarFiltro(this.value)">`;
+  return `<details class="iaPanel" id="conciliaIntegral"${integral.abierto ? ' open' : ''} ontoggle="integral.abierto=this.open">
+    <summary class="iaPanelHead"><span class="iaMarca" aria-hidden="true">✦</span>
+      <span><span class="iaKicker">Asistencia para la conciliación</span><span class="iaTitulo">Agente integral de conciliación</span></span></summary>
+    <div class="iaPanelBody">
+      <div class="iaControles">
+        <label class="campoFiltro"><span>Alcance</span><select id="integralAlcance" class="select" onchange="integralCambiarAlcance(this.value)">
+          ${[['jornada', 'Jornada completa'], ['bloque', 'Bloque de plantilla'], ['cuenta', 'Cuenta'], ['concepto', 'Concepto']]
+    .map(([v, t]) => `<option value="${v}"${a === v ? ' selected' : ''}>${t}</option>`).join('')}
+        </select></label>
+        <label class="campoFiltro"><span>Filtro</span>${filtro}</label>
+      </div>
+      <div class="iaConversacion">
+        <div id="integralLog" class="iaLog" role="log" aria-live="polite">${integralLogHtml()}</div>
+        <div class="iaSugerencias" id="integralSugerencias">${(INTEGRAL_PREGUNTAS[a] || []).map((q) => `<button type="button" class="btn" onclick="integralPreguntar(this.textContent)">${esc(q)}</button>`).join('')}</div>
+        <form class="iaForm" onsubmit="event.preventDefault(); integralEnviar()">
+          <input id="integralPregunta" class="search" maxlength="500" autocomplete="off" placeholder="Pregunta sobre la conciliación…" aria-label="Pregunta sobre la conciliación">
+          <button type="submit" class="btn primary" id="integralEnviarBtn"${integral.control ? ' hidden' : ''}>Enviar</button>
+          <button type="button" class="btn" id="integralDetenerBtn" onclick="integral.control?.abort()"${integral.control ? '' : ' hidden'}>Detener</button>
+          <button type="button" class="btn" onclick="integralNueva()">Nueva conversación</button>
+        </form>
+        <div id="integralEstado" class="chatEstado" role="status" aria-live="polite"></div>
+      </div>
+      <p class="iaMeta">Usa el Agente IA con los datos de la jornada ${esc(fechaConciliacion || '—')}: consulta, pero no modifica, no certifica ni contabiliza. Puede equivocarse: verifica las cifras. No escribas números de tarjeta.</p>
+    </div>
+  </details>`;
+}
+
+function integralLogHtml() {
+  if (!integral.mensajes.length) {
+    return '<p class="iaVacio">Elige el alcance y haz una pregunta. El agente recibe las partidas de la Plantilla Maestra que ves en pantalla y puede consultar Host e insumos de la jornada.</p>';
+  }
+  return integral.mensajes.map((m, i) => {
+    if (m.rol === 'usuario') return `<div class="chatMsg usuario">${esc(m.texto)}</div>`;
+    if (m.rol === 'error') return `<div class="chatMsg error">${esc(m.texto)}</div>`;
+    if (m.rol === 'revision') return `<div class="iaRevisionHecha"><b>${esc(m.titulo)}</b>${m.texto ? `: ${esc(m.texto)}` : ''} <small class="muted">· Solo esta sesión; no contabiliza ni certifica.</small></div>`;
+    const partidas = m.partidas?.length ? `<details class="iaPartidas"><summary>Partidas del alcance (${m.total})${m.enviadas < m.total ? ` · ${m.enviadas} van en la pregunta; el resto lo consulta el agente` : ''}${m.total > m.partidas.length ? ` · se muestran ${m.partidas.length}` : ''}</summary>
+      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fila</th><th>Cuenta</th><th>Concepto</th><th>Débito</th><th>Crédito</th><th>Fuente</th></tr></thead><tbody>
+      ${m.partidas.map((f) => `<tr><td class="num">${f.fila}</td><td>${esc(f.cuenta || '')}</td><td>${esc(f.concepto || '')}</td><td class="num">${f.fuente == null ? '—' : money(f.debito)}</td><td class="num">${f.fuente == null ? '—' : money(f.credito)}</td><td>${esc(f.fuente || 'Sin fuente')}</td></tr>`).join('')}
+      </tbody></table></div><p class="muted">—: sin fuente automática (no es cero). No sumar fuentes independientes.</p></details>` : '';
+    const revision = m.terminado && !m.revisado ? `<div class="iaRevision" data-i="${i}">
+        <b>Revisión del analista</b>
+        <textarea rows="2" maxlength="1000" placeholder="Justificación, hipótesis alternativa y evidencia"></textarea>
+        <div class="actionbar" style="margin-top:6px">
+          <button type="button" class="btn" onclick="integralRevisar(${i}, 'Análisis aceptado')">Aceptar análisis</button>
+          <button type="button" class="btn" onclick="integralRevisar(${i}, 'Análisis rechazado', true)">Rechazar análisis</button>
+          <button type="button" class="btn" onclick="integralRevisar(${i}, 'Hipótesis propuesta por el analista', true)">Proponer hipótesis</button>
+        </div><small class="muted" data-aviso></small></div>` : '';
+    return `<div class="chatMsg agente" data-integral-msg="${i}">${mdHtml(m.texto || '')}</div>${partidas}${revision}`;
+  }).join('');
+}
+
+function integralPintar() {
+  const log = el('integralLog');
+  if (!log) return;
+  log.innerHTML = integralLogHtml();
+  log.scrollTop = log.scrollHeight;
+}
+
+function integralCambiarAlcance(alcance) {
+  integral.alcance = alcance;
+  integral.filtro = alcance === 'bloque' ? (segmentosPlantilla(filasPlantillaActual).find((s) => s.tipo === 'bloque')?.t.clave || '') : '';
+  const panel = el('conciliaIntegral');
+  if (panel) panel.outerHTML = integralPanelHtml();
+}
+
+function integralCambiarFiltro(valor) { integral.filtro = String(valor || ''); }
+
+// Partidas de la Plantilla Maestra (ya calculada en pantalla) dentro del alcance.
+function integralPartidas() {
+  const filas = filasPlantillaActual || [];
+  const a = integral.alcance;
+  const f = integral.filtro.trim();
+  if (a === 'bloque') {
+    const bloques = segmentosPlantilla(filas).filter((s) => s.tipo === 'bloque');
+    const k = bloques.findIndex((s) => s.t.clave === f);
+    const seg = bloques[k];
+    return seg ? { partidas: seg.filas.filter((x) => x.tipo === 'linea'), seg, texto: `bloque ${String(k + 1).padStart(2, '0')} ${tituloBloquePlantilla(seg.t)} (filas ${seg.t.desde}-${seg.t.hasta})` } : { partidas: [], texto: 'bloque no encontrado' };
+  }
+  const lineas = filas.filter((x) => x.tipo === 'linea');
+  if (a === 'cuenta') {
+    const d = f.replace(/[\s.\-]/g, '');
+    return { partidas: d ? lineas.filter((x) => String(x.cuenta || '').includes(d)) : [], texto: `cuenta ${d || '(sin cuenta)'}` };
+  }
+  if (a === 'concepto') {
+    const t = normConceptoPlantilla(f);
+    return { partidas: t ? lineas.filter((x) => normConceptoPlantilla(x.concepto).includes(t)) : [], texto: `concepto "${f}"` };
+  }
+  return { partidas: [], texto: 'jornada completa' };
+}
+
+function integralContexto(pregunta, alcance) {
+  const filas = filasPlantillaActual || [];
+  const n = (v) => (v == null ? '—' : String(Math.round(Number(v) * 100) / 100));
+  const total = filas.find((x) => x.tipo === 'total') || {};
+  const dif = filas.find((x) => x.tipo === 'diferencia') || {};
+  const controles = ultimoCierreCredibanco?.plantilla_maestra?.controles || {};
+  const bloques = segmentosPlantilla(filas).filter((s) => s.tipo === 'bloque').map((s, i) => {
+    const v = VALIDACION_BLOQUE_PLANTILLA[s.t.clave];
+    const c = v && controles[v.codigo];
+    return `${String(i + 1).padStart(2, '0')} ${tituloBloquePlantilla(s.t)} filas ${s.t.desde}-${s.t.hasta}: D=${n(s.subtotal?.debito)} C=${n(s.subtotal?.credito)}${c ? ` · ${v.texto}=${n(c.valor)}` : ''}${s.t.porDigitar ? ` · ${s.t.porDigitar} por digitar` : ''}`;
+  });
+  const cab = [
+    `Análisis integral de la Plantilla Maestra Credibanco (hoja VISA) de la jornada ${fechaConciliacion} (id ${idJornadaConciliacion}).`,
+    `Alcance: ${alcance.texto}.`,
+    `Pregunta del analista: ${pregunta}`,
+    'Responde en español y breve: causa probable, qué evidencia la sustenta (usa tus herramientas para consultar Host, insumos y el detalle de conciliación cuando haga falta) y qué falta para cerrar. "—" es sin fuente, no cero. No sumes fuentes independientes, no certifiques ni contabilices.',
+    `Totales en pantalla: F201=${n(total.debito)} G201=${n(total.credito)} F202 (diferencia)=${n(dif.diferencia)}.`,
+    'Bloques:', ...bloques,
+  ].join('\n');
+  const lineas = alcance.partidas.map((f) => `F${f.fila} ${f.cuenta || ''} ${f.concepto || ''} D=${f.fuente == null ? '—' : n(f.debito)} C=${f.fuente == null ? '—' : n(f.credito)} fuente=${f.fuente || 'sin fuente'}${f.capturable && f.fuente !== 'MANUAL' ? ' (por digitar)' : ''}`);
+  let texto = cab;
+  let usadas = 0;
+  if (lineas.length) {
+    texto += '\nPartidas del alcance:';
+    for (const l of lineas) {
+      if (texto.length + l.length + 60 > INTEGRAL_MAX_CONTEXTO) break;
+      texto += `\n${l}`;
+      usadas += 1;
+    }
+    if (usadas < lineas.length) texto += `\n(… ${lineas.length - usadas} partidas más no caben; consúltalas con tus herramientas)`;
+  }
+  return { texto: texto.slice(0, INTEGRAL_MAX_CONTEXTO), usadas };
+}
+
+function integralPreguntar(texto) {
+  const inp = el('integralPregunta');
+  if (inp) inp.value = texto;
+  integralEnviar();
+}
+
+async function integralEnviar() {
+  const inp = el('integralPregunta');
+  const pregunta = (inp?.value || '').trim();
+  if (!pregunta) return;
+  if (integral.control) { toast('Espera a que el agente termine de responder.', true); return; }
+  if (!idJornadaConciliacion || !filasPlantillaActual.length) { toast('Selecciona una jornada con Plantilla Maestra calculada.', true); return; }
+  const alcance = integralPartidas();
+  if (integral.alcance !== 'jornada' && !alcance.partidas.length) {
+    integral.mensajes.push({ rol: 'usuario', texto: pregunta }, { rol: 'error', texto: `No hay partidas de la plantilla para el ${alcance.texto}. Revisa el filtro.` });
+    integralPintar();
+    return;
+  }
+  inp.value = '';
+  const { texto, usadas } = integralContexto(pregunta, alcance);
+  const jornada = idJornadaConciliacion;
+  const historial = integral.historial;
+  historial.push({ rol: 'usuario', texto });
+  const titulo = `${pregunta}${integral.alcance === 'jornada' ? '' : ` · ${alcance.texto}`}`;
+  const msg = { rol: 'agente', texto: '', partidas: alcance.partidas.slice(0, INTEGRAL_MAX_PARTIDAS), total: alcance.partidas.length, enviadas: usadas };
+  integral.mensajes.push({ rol: 'usuario', texto: titulo }, msg);
+  const control = new AbortController();
+  integral.control = control;
+  const botones = (enCurso) => {
+    el('integralEnviarBtn')?.toggleAttribute('hidden', enCurso);
+    el('integralDetenerBtn')?.toggleAttribute('hidden', !enCurso);
+  };
+  botones(true);
+  integralPintar();
+  const estado = (t) => { const e = el('integralEstado'); if (e) e.textContent = t; };
+  estado('Analizando… recuperando evidencias y controles disponibles.');
+  const { respuesta, error } = await consultarAgente(historial, fechaConciliacion, control.signal, {
+    texto: (acumulado) => {
+      msg.texto = acumulado;
+      estado('');
+      const burbuja = document.querySelector(`[data-integral-msg="${integral.mensajes.indexOf(msg)}"]`);
+      if (burbuja) burbuja.innerHTML = mdHtml(acumulado); else integralPintar();
+    },
+    estado,
+  });
+  if (integral.control === control) integral.control = null;
+  if (jornada !== integral.jornada || historial !== integral.historial) return; // cambió la jornada o se reinició
+  botones(false);
+  estado(control.signal.aborted ? 'Respuesta detenida.' : '');
+  if (respuesta) {
+    msg.texto = respuesta;
+    msg.terminado = true;
+    historial.push({ rol: 'agente', texto: respuesta });
+  } else {
+    historial.pop();
+    integral.mensajes.splice(integral.mensajes.indexOf(msg), 1);
+  }
+  if (error) integral.mensajes.push({ rol: 'error', texto: error });
+  integralPintar();
+}
+
+function integralRevisar(i, titulo, requiereNota = false) {
+  const caja = document.querySelector(`.iaRevision[data-i="${i}"]`);
+  const nota = caja?.querySelector('textarea')?.value.trim() || '';
+  if (requiereNota && !nota) {
+    const aviso = caja?.querySelector('[data-aviso]');
+    if (aviso) aviso.textContent = 'Escribe el motivo o la hipótesis y su evidencia.';
+    return;
+  }
+  const m = integral.mensajes[i];
+  if (!m) return;
+  m.revisado = true;
+  integral.mensajes.splice(i + 1, 0, { rol: 'revision', titulo, texto: nota });
+  integralPintar();
+}
+
+function integralNueva() {
+  integral.control?.abort();
+  Object.assign(integral, { mensajes: [], historial: [], control: null });
+  const panel = el('conciliaIntegral');
+  if (panel) panel.outerHTML = integralPanelHtml();
+}
+
+// Abre el panel con un alcance ya elegido (botón "Analizar con IA" de cada bloque).
+function abrirAgenteIntegral(alcance, filtro, pregunta) {
+  integral.alcance = alcance;
+  integral.filtro = filtro || '';
+  integral.abierto = true;
+  const panel = el('conciliaIntegral');
+  if (!panel) return;
+  panel.outerHTML = integralPanelHtml();
+  el('conciliaIntegral').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  if (pregunta) integralPreguntar(pregunta);
+}

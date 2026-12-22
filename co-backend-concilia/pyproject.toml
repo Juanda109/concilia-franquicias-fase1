@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2,<3",
     "anthropic>=2.20,<3",
     "openai>=2,<3",
+    "openpyxl>=3.1,<4",
 ]
 
 # Las pruebas usan assert por diseno (pytest); B101 solo aplica al codigo de

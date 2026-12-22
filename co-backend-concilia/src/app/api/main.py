@@ -15,7 +15,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from app.api.agente_router import router as agente_router
 from app.api.auth_router import router as auth_router
 from app.auth.session import COOKIE_NAME, read_session
@@ -31,6 +31,8 @@ from app.repositories.cierre_redeban import CierreRedebanRepository
 from app.repositories.conciliacion_visa import ConciliacionVisaRepository
 from app.core.conciliacion_visa import CapturaInvalida
 from app.repositories.plantilla_captura import CapturaPlantillaInvalida, PlantillaCapturaRepository
+from app.core.soportes_carga_masiva import nombre_descarga as nombre_soportes
+from app.repositories.soportes import SoportesRepository
 from pydantic import BaseModel, Field
 from app.clients import minio_client
 from app.clients.parseo_client import parsear
@@ -243,6 +245,28 @@ def capturar_plantilla(id_jornada: int, captura: CapturaPlantilla, request: Requ
     with connection() as c:
         return PlantillaCapturaRepository(c).listar(id_jornada)
 
+XLSX_MEDIA_TYPE='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+@app.get('/api/v1/jornadas/{id_jornada}/soportes-carga-masiva.xlsx')
+def soportes_carga_masiva(id_jornada:int):
+    """Boton "Exportar a Excel" de la Plantilla Maestra: Soportes Carga Masiva
+    (VISA, PMD, ESTRUCTURA) en el formato de SOPORTES_CARGA_MASIVA_20261130.xlsx
+    - ver app.core.soportes_carga_masiva. Solo lee."""
+    with connection() as c:
+        repo=SoportesRepository(c)
+        try:
+            datos=repo.datos(id_jornada)
+        except ValueError as exc:
+            raise HTTPException(409,'SOPORTES_INCONSISTENTES') from exc
+        if datos is None: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
+    try:
+        contenido,resumen=SoportesRepository.generar(datos)
+    except ValueError as exc:
+        raise HTTPException(409,'SOPORTES_INCONSISTENTES') from exc
+    logger.info("Soportes jornada %d: %s",id_jornada,resumen)
+    nombre=nombre_soportes(datos['fecha_contable'])
+    return Response(contenido,media_type=XLSX_MEDIA_TYPE,
+        headers={'Content-Disposition':f'attachment; filename="{nombre}"','Cache-Control':'no-store'})
 
 @app.get('/api/v1/archivos/{id_archivo}/errores')
 def archivo_errores(id_archivo: int):
