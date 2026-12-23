@@ -119,7 +119,10 @@ Los PVCs de MinIO y PostgreSQL se reemplazaron por versiones más pequeñas
 (`minio-data-v2` 10Gi, `postgresql-data-v2` 5Gi) y la CPU reservada bajó a
 200m. Kubernetes no permite reducir un PVC, por eso cambian de nombre. Los
 datos anteriores **no se migran**: el ambiente arranca en limpio. Ver
-"Cambio de PVCs (arranque en limpio)" más abajo.
+"Cambio de PVCs (arranque en limpio)" más abajo. Después `postgresql-data-v2`
+se amplió a 20Gi: con 5Gi PostgreSQL dejaba de responder a la sonda de
+liveness (probable disco lleno por las cargas diarias). Ampliar sí se puede
+sin cambiar de nombre (`ceph-rbd` permite expandir el volumen).
 
 ## Cambio de PVCs (arranque en limpio)
 
