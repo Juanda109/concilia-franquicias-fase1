@@ -2724,7 +2724,7 @@ function renderPaginaPlantillaMaestra(cont) {
       <button type="button" class="btn" onclick="toggleTodosBloquesPlantilla(false)">Colapsar bloques</button>
     </div>
     ${cm ? '' : '<style>#tablaPlantillaMaestra .cm{display:none}</style>'}
-    ${typeof integralPanelHtml === 'function' ? integralPanelHtml() : ''}
+    ${typeof integralPanelHtml === 'function' ? integralPanelHtml('plantilla') : ''}
     <div id="tablaPlantillaMaestra" class="bloquesPlantilla">${bloquesPlantillaHtml(filas, ctx, thead)}</div>
     <p class="filterHint">—: sin fuente automática para la fila. Las tarjetas Σ muestran subtotales agregados, el total (F201) y la diferencia (F202); el total de cada bloque va al final de su tarjeta.</p>`;
   if (filtroBloquePlantilla && filas.some((f) => f.tituloBloque?.clave === filtroBloquePlantilla)) {
@@ -2817,10 +2817,12 @@ function cuadreCuentasMasterHtml() {
       <td><a href="#" onclick="filtrarHojaMasterCuenta('${esc(c.cuenta)}');return false">${esc(c.cuenta)}</a></td>
       <td class="num">${money(c.debito)}</td><td class="num">${money(c.credito)}</td><td class="num"><b>${money(c.neto_pmd)}</b></td>
       ${FUENTES_HOST.map((tx) => celdaHostMaster(c.host?.[tx])).join('')}
-      <td>${tagRedeban(c.estado)}</td></tr>`).join('');
+      <td>${tagRedeban(c.estado)}</td>
+      <td><button type="button" class="btn" onclick="abrirAgenteIntegral('cuenta', ${esc(JSON.stringify(String(c.cuenta)))}, '¿Por qué cuadra o no esta cuenta contra Host?')"
+        title="Abre el agente integral con las filas y el cuadre de esta cuenta">✦ IA</button></td></tr>`).join('');
   return `<div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead><tr>
       <th>Cuenta</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Valor PMD</th>
-      ${FUENTES_HOST.map((tx) => `<th class="num">${tx} neto</th>`).join('')}<th>Estado</th>
+      ${FUENTES_HOST.map((tx) => `<th class="num">${tx} neto</th>`).join('')}<th>Estado</th><th>IA</th>
     </tr></thead><tbody>${filas}</tbody></table></div></div>
     <p class="filterHint">Valor PMD = SUMIF de la columna Valor neto por cuenta, como el bloque "CUADRE CTA" de la hoja. Host: neto (debe − haber) de cada fuente, sin sumarlas entre sí; * fuente que se consulta para la cuenta; dif. = Valor PMD − neto Host. Clic en la cuenta para ver sus filas.</p>`;
 }
@@ -2928,6 +2930,7 @@ function renderVistaMastercardPmd(cont) {
       <div class="fc"><small>FILAS CON MOVIMIENTO</small><b>${Number(t.con_movimiento || 0)} de ${Number(t.filas || 0)}</b></div>
     </div>
     <p class="friendlyNote">Misma lógica de la hoja <b>REDEBAN MASTER</b>: cada código de operación PMD tiene su cuenta contable y centro de costos. <b>Débito</b> = valor del lado débito del PMD para ese código (Valor si es tipo A, Comisión intercambio si es B, Comisión administrativa si es C); <b>Crédito</b> = el mismo valor del lado crédito × −1; <b>Valor neto</b> = Débito + Crédito. Un código que no viene en el PMD cuenta 0, como el IFERROR del Excel. Las filas de <b>captura manual</b> (G.M.F, pago compensación Redeban, etc.) se digitan en el Excel y aquí quedan sin valor.${Number(t.incompletas) ? ` <b>${Number(t.incompletas)} filas sin cifra</b> (código duplicado en el PMD): los totales no se calculan.` : ''}</p>
+    ${typeof integralPanelHtml === 'function' ? integralPanelHtml('mastercard') : ''}
     <h3 class="section">Cuadre por cuenta</h3>
     ${cuadreCuentasMasterHtml()}
     <h3 class="section" id="mcHoja">Hoja REDEBAN MASTER</h3>

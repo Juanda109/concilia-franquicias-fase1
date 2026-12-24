@@ -292,23 +292,63 @@ el('chatMensajes').addEventListener('click', (e) => {
 });
 el('logoutButton').addEventListener('click', nuevaConversacion);
 
-// ---- Agente integral de conciliación (vista Plantilla Maestra) ----
+// ---- Agente integral de conciliación (vistas Plantilla Maestra y Mastercard) ----
 // Panel de la rama feature/concilia-exportacion-unificada ("Asistencia para la
 // conciliación"), conectado al mismo agente de /agente/chat: un modelo real con
 // herramientas de solo lectura. Se le pasa el alcance elegido con las partidas
 // que el analista ve en pantalla; el agente puede consultar Host e insumos por su
 // cuenta. No hay modo sintético: la rama lo resolvía con datos ficticios.
-// La conversación y la revisión del analista viven solo en esta página.
-const INTEGRAL_PREGUNTAS = {
-  jornada: ['¿Por qué no cuadra la conciliación?', '¿Qué cuentas presentan diferencias?', '¿Qué evidencias faltan?', '¿Qué debo revisar para cerrar la jornada?'],
-  bloque: ['¿Qué explica el total de este canje?', '¿Qué filas no tienen fuente o faltan por digitar?', '¿Qué cuentas presentan diferencias?'],
-  cuenta: ['¿Por qué cuadra o no esta cuenta?', '¿Qué movimientos Host y franquicia sustentan el saldo?', '¿Qué reglas y evidencias faltan?'],
-  concepto: ['¿Cómo se calculó este concepto?', '¿Qué registros sustentan el importe?'],
-};
+// Cada vista (Plantilla Maestra, Mastercard) tiene su propia conversación, que
+// vive solo en esta página junto con la revisión del analista.
 const INTEGRAL_MAX_CONTEXTO = 3900; // el backend acepta hasta 4.000 caracteres en la pregunta
 const INTEGRAL_MAX_PARTIDAS = 60;
+const integralNum = (v) => (v == null ? '—' : String(Math.round(Number(v) * 100) / 100));
 
-const integral = { jornada: null, alcance: 'jornada', filtro: '', mensajes: [], historial: [], control: null, abierto: false };
+const INTEGRAL_VISTAS = {
+  plantilla: {
+    alcances: [['jornada', 'Jornada completa'], ['bloque', 'Bloque de plantilla'], ['cuenta', 'Cuenta'], ['concepto', 'Concepto']],
+    placeholder: { cuenta: 'Ej. 299095302', concepto: 'Ej. devolucion ventas' },
+    preguntas: {
+      jornada: ['¿Por qué no cuadra la conciliación?', '¿Qué cuentas presentan diferencias?', '¿Qué evidencias faltan?', '¿Qué debo revisar para cerrar la jornada?'],
+      bloque: ['¿Qué explica el total de este canje?', '¿Qué filas no tienen fuente o faltan por digitar?', '¿Qué cuentas presentan diferencias?'],
+      cuenta: ['¿Por qué cuadra o no esta cuenta?', '¿Qué movimientos Host y franquicia sustentan el saldo?', '¿Qué reglas y evidencias faltan?'],
+      concepto: ['¿Cómo se calculó este concepto?', '¿Qué registros sustentan el importe?'],
+    },
+    vacio: 'Elige el alcance y haz una pregunta. El agente recibe las partidas de la Plantilla Maestra que ves en pantalla y puede consultar Host e insumos de la jornada.',
+    lista: () => Boolean(filasPlantillaActual?.length),
+    faltan: 'Selecciona una jornada con Plantilla Maestra calculada.',
+    nota: '—: sin fuente automática (no es cero). No sumar fuentes independientes.',
+    partidas: () => integralPartidasPlantilla(),
+    contexto: (pregunta, alcance) => integralContextoPlantilla(pregunta, alcance),
+  },
+  mastercard: {
+    alcances: [['jornada', 'Jornada completa'], ['cuenta', 'Cuenta'], ['operacion', 'Operación PMD']],
+    placeholder: { cuenta: 'Ej. 299095302', operacion: 'Código o nombre de la operación' },
+    preguntas: {
+      jornada: ['¿Por qué no cuadra Mastercard contra Host?', '¿Qué cuentas presentan diferencias?', '¿Qué filas son de captura manual o no tienen cifra?', '¿Qué debo revisar para cerrar Mastercard?'],
+      cuenta: ['¿Por qué cuadra o no esta cuenta contra Host?', '¿Qué operaciones PMD componen el valor de esta cuenta?', '¿Qué fuente Host se consulta para esta cuenta?'],
+      operacion: ['¿Cómo se calculó esta operación?', '¿A qué cuenta va y cuadra contra Host?'],
+    },
+    vacio: 'Elige el alcance y haz una pregunta. El agente recibe las filas de la hoja REDEBAN MASTER y el cuadre por cuenta que ves en pantalla, y puede consultar el PMD, Host e insumos de la jornada.',
+    lista: () => Boolean(hojaMaster?.filas?.length),
+    faltan: 'Selecciona una jornada con la hoja REDEBAN MASTER calculada (archivo PMD procesado).',
+    nota: '—: sin cifra (captura manual o código duplicado en el PMD), no es cero. Las fuentes Host se comparan por separado, nunca se suman.',
+    partidas: () => integralPartidasMastercard(),
+    contexto: (pregunta, alcance) => integralContextoMastercard(pregunta, alcance),
+  },
+};
+
+const integralPorVista = {};
+let integral = integralEstado('plantilla');
+
+function integralEstado(vista) {
+  integralPorVista[vista] ||= { vista, jornada: null, alcance: 'jornada', filtro: '', mensajes: [], historial: [], control: null, abierto: false };
+  return integralPorVista[vista];
+}
+
+function integralVistaActual() {
+  return typeof vistaResultado !== 'undefined' && vistaResultado === 'mastercard' ? 'mastercard' : 'plantilla';
+}
 
 function integralReiniciarSiCambioJornada() {
   if (integral.jornada === idJornadaConciliacion) return;
@@ -321,28 +361,31 @@ function integralOpcionesBloque() {
     .map((s, i) => `<option value="${esc(s.t.clave)}"${integral.filtro === s.t.clave ? ' selected' : ''}>${String(i + 1).padStart(2, '0')} · ${esc(tituloBloquePlantilla(s.t))}</option>`).join('');
 }
 
-function integralPanelHtml() {
+// La vista activa decide qué conversación se muestra.
+function integralPanelHtml(vista = integralVistaActual()) {
+  integral = integralEstado(vista);
   integralReiniciarSiCambioJornada();
+  const cfg = INTEGRAL_VISTAS[vista];
   const a = integral.alcance;
   const filtro = a === 'bloque'
     ? `<select id="integralFiltroBloque" class="select" onchange="integralCambiarFiltro(this.value)">${integralOpcionesBloque()}</select>`
     : `<input id="integralFiltro" class="search" maxlength="100" autocomplete="off" ${a === 'jornada' ? 'disabled' : ''}
-        placeholder="${a === 'cuenta' ? 'Ej. 299095302' : a === 'concepto' ? 'Ej. devolucion ventas' : 'Toda la jornada'}"
+        placeholder="${esc(cfg.placeholder[a] || 'Toda la jornada')}"
         value="${a === 'jornada' ? '' : esc(integral.filtro)}" oninput="integralCambiarFiltro(this.value)">`;
+  const subtitulo = vista === 'mastercard' ? 'Agente integral de conciliación · Mastercard' : 'Agente integral de conciliación';
   return `<details class="iaPanel" id="conciliaIntegral"${integral.abierto ? ' open' : ''} ontoggle="integral.abierto=this.open">
     <summary class="iaPanelHead"><span class="iaMarca" aria-hidden="true">✦</span>
-      <span><span class="iaKicker">Asistencia para la conciliación</span><span class="iaTitulo">Agente integral de conciliación</span></span></summary>
+      <span><span class="iaKicker">Asistencia para la conciliación</span><span class="iaTitulo">${subtitulo}</span></span></summary>
     <div class="iaPanelBody">
       <div class="iaControles">
         <label class="campoFiltro"><span>Alcance</span><select id="integralAlcance" class="select" onchange="integralCambiarAlcance(this.value)">
-          ${[['jornada', 'Jornada completa'], ['bloque', 'Bloque de plantilla'], ['cuenta', 'Cuenta'], ['concepto', 'Concepto']]
-    .map(([v, t]) => `<option value="${v}"${a === v ? ' selected' : ''}>${t}</option>`).join('')}
+          ${cfg.alcances.map(([v, t]) => `<option value="${v}"${a === v ? ' selected' : ''}>${t}</option>`).join('')}
         </select></label>
         <label class="campoFiltro"><span>Filtro</span>${filtro}</label>
       </div>
       <div class="iaConversacion">
         <div id="integralLog" class="iaLog" role="log" aria-live="polite">${integralLogHtml()}</div>
-        <div class="iaSugerencias" id="integralSugerencias">${(INTEGRAL_PREGUNTAS[a] || []).map((q) => `<button type="button" class="btn" onclick="integralPreguntar(this.textContent)">${esc(q)}</button>`).join('')}</div>
+        <div class="iaSugerencias" id="integralSugerencias">${(cfg.preguntas[a] || []).map((q) => `<button type="button" class="btn" onclick="integralPreguntar(this.textContent)">${esc(q)}</button>`).join('')}</div>
         <form class="iaForm" onsubmit="event.preventDefault(); integralEnviar()">
           <input id="integralPregunta" class="search" maxlength="500" autocomplete="off" placeholder="Pregunta sobre la conciliación…" aria-label="Pregunta sobre la conciliación">
           <button type="submit" class="btn primary" id="integralEnviarBtn"${integral.control ? ' hidden' : ''}>Enviar</button>
@@ -357,9 +400,8 @@ function integralPanelHtml() {
 }
 
 function integralLogHtml() {
-  if (!integral.mensajes.length) {
-    return '<p class="iaVacio">Elige el alcance y haz una pregunta. El agente recibe las partidas de la Plantilla Maestra que ves en pantalla y puede consultar Host e insumos de la jornada.</p>';
-  }
+  const cfg = INTEGRAL_VISTAS[integral.vista];
+  if (!integral.mensajes.length) return `<p class="iaVacio">${esc(cfg.vacio)}</p>`;
   return integral.mensajes.map((m, i) => {
     if (m.rol === 'usuario') return `<div class="chatMsg usuario">${esc(m.texto)}</div>`;
     if (m.rol === 'error') return `<div class="chatMsg error">${esc(m.texto)}</div>`;
@@ -367,7 +409,7 @@ function integralLogHtml() {
     const partidas = m.partidas?.length ? `<details class="iaPartidas"><summary>Partidas del alcance (${m.total})${m.enviadas < m.total ? ` · ${m.enviadas} van en la pregunta; el resto lo consulta el agente` : ''}${m.total > m.partidas.length ? ` · se muestran ${m.partidas.length}` : ''}</summary>
       <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fila</th><th>Cuenta</th><th>Concepto</th><th>Débito</th><th>Crédito</th><th>Fuente</th></tr></thead><tbody>
       ${m.partidas.map((f) => `<tr><td class="num">${f.fila}</td><td>${esc(f.cuenta || '')}</td><td>${esc(f.concepto || '')}</td><td class="num">${f.fuente == null ? '—' : money(f.debito)}</td><td class="num">${f.fuente == null ? '—' : money(f.credito)}</td><td>${esc(f.fuente || 'Sin fuente')}</td></tr>`).join('')}
-      </tbody></table></div><p class="muted">—: sin fuente automática (no es cero). No sumar fuentes independientes.</p></details>` : '';
+      </tbody></table></div><p class="muted">${esc(cfg.nota)}</p></details>` : '';
     const revision = m.terminado && !m.revisado ? `<div class="iaRevision" data-i="${i}">
         <b>Revisión del analista</b>
         <textarea rows="2" maxlength="1000" placeholder="Justificación, hipótesis alternativa y evidencia"></textarea>
@@ -380,9 +422,10 @@ function integralLogHtml() {
   }).join('');
 }
 
-function integralPintar() {
+// Solo pinta si la conversación es la que está en pantalla.
+function integralPintar(st = integral) {
   const log = el('integralLog');
-  if (!log) return;
+  if (!log || st !== integral) return;
   log.innerHTML = integralLogHtml();
   log.scrollTop = log.scrollHeight;
 }
@@ -391,13 +434,13 @@ function integralCambiarAlcance(alcance) {
   integral.alcance = alcance;
   integral.filtro = alcance === 'bloque' ? (segmentosPlantilla(filasPlantillaActual).find((s) => s.tipo === 'bloque')?.t.clave || '') : '';
   const panel = el('conciliaIntegral');
-  if (panel) panel.outerHTML = integralPanelHtml();
+  if (panel) panel.outerHTML = integralPanelHtml(integral.vista);
 }
 
 function integralCambiarFiltro(valor) { integral.filtro = String(valor || ''); }
 
 // Partidas de la Plantilla Maestra (ya calculada en pantalla) dentro del alcance.
-function integralPartidas() {
+function integralPartidasPlantilla() {
   const filas = filasPlantillaActual || [];
   const a = integral.alcance;
   const f = integral.filtro.trim();
@@ -419,9 +462,52 @@ function integralPartidas() {
   return { partidas: [], texto: 'jornada completa' };
 }
 
-function integralContexto(pregunta, alcance) {
+// Filas de la hoja REDEBAN MASTER dentro del alcance, con la forma de las partidas
+// de la plantilla (fila, cuenta, concepto, débito, crédito, fuente).
+function integralPartidasMastercard() {
+  const a = integral.alcance;
+  const f = integral.filtro.trim();
+  const filas = (hojaMaster?.filas || []).filter(filaMasterConMovimiento);
+  let elegidas = [];
+  let texto = 'jornada completa';
+  if (a === 'cuenta') {
+    const d = f.replace(/[\s.\-]/g, '');
+    elegidas = d ? filas.filter((x) => String(x.cuenta || '').includes(d)) : [];
+    texto = `cuenta ${d || '(sin cuenta)'}`;
+  } else if (a === 'operacion') {
+    const t = normConceptoPlantilla(f);
+    elegidas = t ? filas.filter((x) => String(x.codigo_pmd || '').startsWith(t) || normConceptoPlantilla(x.nombre_operacion).includes(t)) : [];
+    texto = `operación PMD "${f}"`;
+  }
+  const partidas = elegidas.map((x) => {
+    const sinCifra = x.estado === 'CAPTURA_MANUAL' || x.debito == null;
+    const estado = x.estado in ESTADO_FILA_MASTER ? ESTADO_FILA_MASTER[x.estado][0] : (x.estado || '');
+    return {
+      fila: x.fila, cuenta: x.cuenta, concepto: `${x.codigo_pmd || ''} ${x.nombre_operacion || ''}`.trim(),
+      debito: x.debito, credito: x.credito, neto: x.neto, tipo: x.tipo, estado: x.estado,
+      fuente: sinCifra ? null : `PMD${estado ? ` · ${estado}` : ''}`,
+    };
+  });
+  return { partidas, texto };
+}
+
+// Agrega líneas a la pregunta mientras quepan; devuelve cuántas entraron.
+function integralAgregar(partes, titulo, lineas, resto) {
+  if (!lineas.length) return 0;
+  partes.texto += `\n${titulo}`;
+  let usadas = 0;
+  for (const l of lineas) {
+    if (partes.texto.length + l.length + 60 > INTEGRAL_MAX_CONTEXTO) break;
+    partes.texto += `\n${l}`;
+    usadas += 1;
+  }
+  if (usadas < lineas.length) partes.texto += `\n(… ${lineas.length - usadas} ${resto} más no caben; consúltalas con tus herramientas)`;
+  return usadas;
+}
+
+function integralContextoPlantilla(pregunta, alcance) {
   const filas = filasPlantillaActual || [];
-  const n = (v) => (v == null ? '—' : String(Math.round(Number(v) * 100) / 100));
+  const n = integralNum;
   const total = filas.find((x) => x.tipo === 'total') || {};
   const dif = filas.find((x) => x.tipo === 'diferencia') || {};
   const controles = ultimoCierreCredibanco?.plantilla_maestra?.controles || {};
@@ -430,27 +516,46 @@ function integralContexto(pregunta, alcance) {
     const c = v && controles[v.codigo];
     return `${String(i + 1).padStart(2, '0')} ${tituloBloquePlantilla(s.t)} filas ${s.t.desde}-${s.t.hasta}: D=${n(s.subtotal?.debito)} C=${n(s.subtotal?.credito)}${c ? ` · ${v.texto}=${n(c.valor)}` : ''}${s.t.porDigitar ? ` · ${s.t.porDigitar} por digitar` : ''}`;
   });
-  const cab = [
+  const partes = { texto: [
     `Análisis integral de la Plantilla Maestra Credibanco (hoja VISA) de la jornada ${fechaConciliacion} (id ${idJornadaConciliacion}).`,
     `Alcance: ${alcance.texto}.`,
     `Pregunta del analista: ${pregunta}`,
     'Responde en español y breve: causa probable, qué evidencia la sustenta (usa tus herramientas para consultar Host, insumos y el detalle de conciliación cuando haga falta) y qué falta para cerrar. "—" es sin fuente, no cero. No sumes fuentes independientes, no certifiques ni contabilices.',
     `Totales en pantalla: F201=${n(total.debito)} G201=${n(total.credito)} F202 (diferencia)=${n(dif.diferencia)}.`,
     'Bloques:', ...bloques,
-  ].join('\n');
+  ].join('\n') };
   const lineas = alcance.partidas.map((f) => `F${f.fila} ${f.cuenta || ''} ${f.concepto || ''} D=${f.fuente == null ? '—' : n(f.debito)} C=${f.fuente == null ? '—' : n(f.credito)} fuente=${f.fuente || 'sin fuente'}${f.capturable && f.fuente !== 'MANUAL' ? ' (por digitar)' : ''}`);
-  let texto = cab;
-  let usadas = 0;
-  if (lineas.length) {
-    texto += '\nPartidas del alcance:';
-    for (const l of lineas) {
-      if (texto.length + l.length + 60 > INTEGRAL_MAX_CONTEXTO) break;
-      texto += `\n${l}`;
-      usadas += 1;
-    }
-    if (usadas < lineas.length) texto += `\n(… ${lineas.length - usadas} partidas más no caben; consúltalas con tus herramientas)`;
-  }
-  return { texto: texto.slice(0, INTEGRAL_MAX_CONTEXTO), usadas };
+  const usadas = integralAgregar(partes, 'Partidas del alcance:', lineas, 'partidas');
+  return { texto: partes.texto.slice(0, INTEGRAL_MAX_CONTEXTO), usadas };
+}
+
+// Primero las cuentas con diferencia, al final las conciliadas.
+const integralPrioridadCuenta = (estado) => ({ CON_DIFERENCIA: 0, PENDIENTE_CONCILIACION: 1, CONCILIADO: 3 }[estado] ?? 2);
+
+function integralContextoMastercard(pregunta, alcance) {
+  const n = integralNum;
+  const t = hojaMaster?.totales || {};
+  const partes = { texto: [
+    `Análisis integral de Mastercard (hoja REDEBAN MASTER, formato PMD; conciliación Redeban) de la jornada ${fechaConciliacion} (id ${idJornadaConciliacion}).`,
+    `Alcance: ${alcance.texto}.`,
+    `Pregunta del analista: ${pregunta}`,
+    'Responde en español y breve: causa probable, qué evidencia la sustenta (usa tus herramientas: detalle_conciliacion con franquicia "redeban", y consultar_insumo para PMD y Host cuando haga falta) y qué falta para cerrar. Cada código de operación PMD va a una cuenta contable; Débito/Crédito salen del lado débito/crédito del PMD según el tipo (A valor, B comisión de intercambio, C comisión administrativa). El Valor PMD de cada cuenta se compara contra el neto de HA22, HA26 y HA32 por separado: nunca sumes las fuentes Host. "—" es sin cifra, no cero. No certifiques ni contabilices.',
+    `Totales de la hoja: débito=${n(t.debito)} crédito=${n(t.credito)} neto=${n(t.neto)} · filas con movimiento ${Number(t.con_movimiento || 0)} de ${Number(t.filas || 0)} · captura manual ${Number(t.captura_manual || 0)} · sin cifra (código duplicado) ${Number(t.incompletas || 0)}.`,
+  ].join('\n') };
+  const digitos = integral.alcance === 'cuenta' ? integral.filtro.replace(/[\s.\-]/g, '') : '';
+  const cuentas = (ultimoCierreRedeban?.cuentas || [])
+    .filter((c) => (digitos ? String(c.cuenta).includes(digitos)
+      : c.neto_pmd == null || Number(c.neto_pmd) !== 0 || FUENTES_HOST.some((tx) => c.host?.[tx]?.neto != null && Number(c.host[tx].neto) !== 0)))
+    .sort((x, y) => integralPrioridadCuenta(x.estado) - integralPrioridadCuenta(y.estado));
+  const lineasCuenta = cuentas.map((c) => `${c.cuenta}: PMD=${n(c.neto_pmd)} ${FUENTES_HOST.map((tx) => {
+    const h = c.host?.[tx];
+    if (!h || h.estado === 'INSUMO_FALTANTE') return `${tx}=sin archivo`;
+    return `${h.obligatoria ? '*' : ''}${tx}=${n(h.neto)}${h.obligatoria && h.diferencia != null && Number(h.diferencia) !== 0 ? ` (dif ${n(h.diferencia)})` : ''}`;
+  }).join(' ')} estado=${ESTADO_REDEBAN_LABEL[c.estado] || c.estado}`);
+  integralAgregar(partes, 'Cuadre por cuenta (Valor PMD vs neto Host; * fuente que se consulta para la cuenta):', lineasCuenta, 'cuentas');
+  const lineas = alcance.partidas.map((f) => `F${f.fila} ${f.cuenta || ''} ${f.concepto} tipo=${f.tipo || ''} D=${f.fuente == null ? '—' : n(f.debito)} C=${f.fuente == null ? '—' : n(f.credito)} neto=${f.fuente == null ? '—' : n(f.neto)}${f.estado && f.estado !== 'CALCULADO' ? ` estado=${f.estado}` : ''}`);
+  const usadas = integralAgregar(partes, 'Filas del alcance (hoja REDEBAN MASTER):', lineas, 'filas');
+  return { texto: partes.texto.slice(0, INTEGRAL_MAX_CONTEXTO), usadas };
 }
 
 function integralPreguntar(texto) {
@@ -460,46 +565,50 @@ function integralPreguntar(texto) {
 }
 
 async function integralEnviar() {
+  const st = integral; // la conversación sigue siendo esta aunque se cambie de vista
+  const cfg = INTEGRAL_VISTAS[st.vista];
   const inp = el('integralPregunta');
   const pregunta = (inp?.value || '').trim();
   if (!pregunta) return;
-  if (integral.control) { toast('Espera a que el agente termine de responder.', true); return; }
-  if (!idJornadaConciliacion || !filasPlantillaActual.length) { toast('Selecciona una jornada con Plantilla Maestra calculada.', true); return; }
-  const alcance = integralPartidas();
-  if (integral.alcance !== 'jornada' && !alcance.partidas.length) {
-    integral.mensajes.push({ rol: 'usuario', texto: pregunta }, { rol: 'error', texto: `No hay partidas de la plantilla para el ${alcance.texto}. Revisa el filtro.` });
-    integralPintar();
+  if (st.control) { toast('Espera a que el agente termine de responder.', true); return; }
+  if (!idJornadaConciliacion || !cfg.lista()) { toast(cfg.faltan, true); return; }
+  const alcance = cfg.partidas();
+  if (st.alcance !== 'jornada' && !alcance.partidas.length) {
+    st.mensajes.push({ rol: 'usuario', texto: pregunta }, { rol: 'error', texto: `No hay partidas para el ${alcance.texto}. Revisa el filtro.` });
+    integralPintar(st);
     return;
   }
   inp.value = '';
-  const { texto, usadas } = integralContexto(pregunta, alcance);
+  const { texto, usadas } = cfg.contexto(pregunta, alcance);
   const jornada = idJornadaConciliacion;
-  const historial = integral.historial;
+  const historial = st.historial;
   historial.push({ rol: 'usuario', texto });
-  const titulo = `${pregunta}${integral.alcance === 'jornada' ? '' : ` · ${alcance.texto}`}`;
+  const titulo = `${pregunta}${st.alcance === 'jornada' ? '' : ` · ${alcance.texto}`}`;
   const msg = { rol: 'agente', texto: '', partidas: alcance.partidas.slice(0, INTEGRAL_MAX_PARTIDAS), total: alcance.partidas.length, enviadas: usadas };
-  integral.mensajes.push({ rol: 'usuario', texto: titulo }, msg);
+  st.mensajes.push({ rol: 'usuario', texto: titulo }, msg);
   const control = new AbortController();
-  integral.control = control;
+  st.control = control;
   const botones = (enCurso) => {
+    if (st !== integral) return;
     el('integralEnviarBtn')?.toggleAttribute('hidden', enCurso);
     el('integralDetenerBtn')?.toggleAttribute('hidden', !enCurso);
   };
   botones(true);
-  integralPintar();
-  const estado = (t) => { const e = el('integralEstado'); if (e) e.textContent = t; };
+  integralPintar(st);
+  const estado = (t) => { const e = st === integral && el('integralEstado'); if (e) e.textContent = t; };
   estado('Analizando… recuperando evidencias y controles disponibles.');
   const { respuesta, error } = await consultarAgente(historial, fechaConciliacion, control.signal, {
     texto: (acumulado) => {
       msg.texto = acumulado;
       estado('');
-      const burbuja = document.querySelector(`[data-integral-msg="${integral.mensajes.indexOf(msg)}"]`);
-      if (burbuja) burbuja.innerHTML = mdHtml(acumulado); else integralPintar();
+      if (st !== integral) return;
+      const burbuja = document.querySelector(`[data-integral-msg="${st.mensajes.indexOf(msg)}"]`);
+      if (burbuja) burbuja.innerHTML = mdHtml(acumulado); else integralPintar(st);
     },
     estado,
   });
-  if (integral.control === control) integral.control = null;
-  if (jornada !== integral.jornada || historial !== integral.historial) return; // cambió la jornada o se reinició
+  if (st.control === control) st.control = null;
+  if (jornada !== st.jornada || historial !== st.historial) return; // cambió la jornada o se reinició
   botones(false);
   estado(control.signal.aborted ? 'Respuesta detenida.' : '');
   if (respuesta) {
@@ -508,10 +617,10 @@ async function integralEnviar() {
     historial.push({ rol: 'agente', texto: respuesta });
   } else {
     historial.pop();
-    integral.mensajes.splice(integral.mensajes.indexOf(msg), 1);
+    st.mensajes.splice(st.mensajes.indexOf(msg), 1);
   }
-  if (error) integral.mensajes.push({ rol: 'error', texto: error });
-  integralPintar();
+  if (error) st.mensajes.push({ rol: 'error', texto: error });
+  integralPintar(st);
 }
 
 function integralRevisar(i, titulo, requiereNota = false) {
@@ -533,17 +642,19 @@ function integralNueva() {
   integral.control?.abort();
   Object.assign(integral, { mensajes: [], historial: [], control: null });
   const panel = el('conciliaIntegral');
-  if (panel) panel.outerHTML = integralPanelHtml();
+  if (panel) panel.outerHTML = integralPanelHtml(integral.vista);
 }
 
-// Abre el panel con un alcance ya elegido (botón "Analizar con IA" de cada bloque).
+// Abre el panel con un alcance ya elegido (botón "Analizar con IA" de cada bloque
+// de la plantilla o de cada cuenta de Mastercard).
 function abrirAgenteIntegral(alcance, filtro, pregunta) {
+  const panel = el('conciliaIntegral');
+  if (!panel) return;
+  integral = integralEstado(integralVistaActual());
   integral.alcance = alcance;
   integral.filtro = filtro || '';
   integral.abierto = true;
-  const panel = el('conciliaIntegral');
-  if (!panel) return;
-  panel.outerHTML = integralPanelHtml();
+  panel.outerHTML = integralPanelHtml(integral.vista);
   el('conciliaIntegral').scrollIntoView({ block: 'start', behavior: 'smooth' });
   if (pregunta) integralPreguntar(pregunta);
 }
