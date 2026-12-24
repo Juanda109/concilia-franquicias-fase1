@@ -12,18 +12,13 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
-from app.core.clasificacion_depo_integral import OFICINAS_INTERNACIONALES, clasificar as clasificar_depo_au
+from app.core.clasificacion_depo_integral import clasificar as clasificar_depo_au
 from app.core.plantilla_maestra_credibanco import (
-    VARIANTES_TOTALES, construir_plantilla_maestra, control_impresion, marcar_carga_incompleta,
+    VARIANTES_TOTALES, construir_plantilla_maestra, control_impresion,
 )
-from app.core.rechazos_batch import calcular_g65, control_pmrd8000, controlar_cobertura
 
 TIPOS = ("CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "HA22", "HA26", "HA32")
 FUENTES_HOST = frozenset(("HA22", "HA26", "HA32"))
-# COD_ERROR del CAET (posiciones 198-199): "T" y "S" son indicadores, no
-# rechazos; el cuadre real del 10-12-2026 los suma (L8 = 9.881.596 exacto).
-CODIGOS_SIN_ERROR_CANJE = frozenset(("00", "T", "S"))
-
 COMISIONES_L3 = frozenset((
     "017-COMISIONES EXIT. TARJETA DEBITO ONLINE",
     "017-CJE REC VISA NAL VR COM EXIT TC BATC",
@@ -103,7 +98,7 @@ def calcular_l3_canje(filas: Sequence[Mapping[str, Any]], archivos_validos: set[
         tx = _texto(f.get("tx"))
         if tx.casefold() == "totales" or (tx.isdigit() and int(tx) % 2):
             return _resumen_estado("CONTROL_INCLUIDO_EN_COMISIONES", valor=None)
-        if _texto(f.get("cod_error")) not in CODIGOS_SIN_ERROR_CANJE:
+        if _texto(f.get("cod_error")) != "00":
             return _resumen_estado("COD_ERROR_NO_HOMOLOGADO", valor=None)
         if _entero(f.get("cantidad", 0), "cantidad") <= 0:
             raise ValueError("Cantidad de comisiones invalida")
@@ -354,13 +349,11 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
             )
 
         concepto_tii = None
-        if tipo not in {"02", "06", "26"}:
-            pass  # tx 25/42: la "tasa" no es TII (en la 25 es el valor del movimiento)
-        elif amex == "AMEX INTERNACIONAL":
+        if amex == "AMEX INTERNACIONAL":
             concepto_tii = (
                 "017-TASA INTERBAN TD-TC D.E. VISA TII INTER"
             )
-        elif oficina in OFICINAS_INTERNACIONALES:
+        elif oficina == "0090" and tipo in {"02", "06", "26"}:
             concepto_tii = (
                 "017-TASA INTERBAN TD-TC D.E. VISA TII INTER"
             )
@@ -379,7 +372,7 @@ def agrupar_depo(filas: Sequence[Mapping[str, Any]], archivos_validos: set[int])
             concepto_tii_amex = "017-TII AMEX INTERNACIONAL"
 
         concepto_comision_atm = None
-        if tipo in {"02", "42"} and oficina not in OFICINAS_INTERNACIONALES:
+        if tipo in {"02", "42"} and oficina != "0090":
             concepto_comision_atm = (
                 "017-VR. COMISIONES ADQ EN ATMs BBV $3.088"
             )
@@ -510,17 +503,8 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
     carta: Sequence[Mapping[str, Any]], host: Sequence[Mapping[str, Any]],
     evidencia_l6: Sequence[Mapping[str, Any]] = (),
     aprobacion_l8: Mapping[str, Any] | None = None,
-    reglas_cruce: Sequence[Mapping[str, Any]] = (),
-    cobertura: Sequence[Mapping[str, Any]] | None = None,
-    incidencias_pmpd1322: Sequence[Mapping[str, Any]] | None = None, id_pmpd1322: int | None = None,
-    pmrd8000: Sequence[Mapping[str, Any]] | None = None, id_pmrd8000: int | None = None,
-    cmi_ha22: Any = None) -> dict:
-    """Resultado puro independiente de Excel, base de datos e interfaz.
-
-    cobertura: filas persistidas vs TOTAL_REGISTROS por archivo; un insumo con
-    carga incompleta sale del calculo (no se publican sumas parciales).
-    incidencias_pmpd1322 / pmrd8000: None = listado no procesado en la jornada.
-    """
+    reglas_cruce: Sequence[Mapping[str, Any]] = ()) -> dict:
+    """Resultado puro independiente de Excel, base de datos e interfaz."""
     id_jornada = _numero_entero(jornada.get("id_jornada"), "id_jornada")
     fecha = str(jornada["fecha_contable"])
     por_tipo = defaultdict(list)
@@ -547,13 +531,6 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
                 estado = "PROCESADO_FECHA_VALIDADA"
                 validos_por_tipo[tipo] = _numero_entero(a["id_archivo"], "id_archivo")
         estado_insumos.append({"insumo": tipo, "cantidad_archivos": len(items), "estado": estado})
-    # Una carga incompleta (filas guardadas != TOTAL_REGISTROS) no se usa: un
-    # total parcial se veria igual que uno completo.
-    control_cobertura = controlar_cobertura(cobertura or ())
-    incompletos = set(control_cobertura["insumos_incompletos"])
-    for tipo in sorted(incompletos & set(validos_por_tipo)):
-        pendientes.append({"codigo": f"INSUMO_{tipo}_CARGA_INCOMPLETA",
-                           "detalle": str(validos_por_tipo.pop(tipo))})
     ids_canje = {validos_por_tipo[t] for t in ("CAET", "CANT") if t in validos_por_tipo}
     ids_depo = {validos_por_tipo[t] for t in ("DEPO",) if t in validos_por_tipo}
     ids_host = {validos_por_tipo[t] for t in FUENTES_HOST if t in validos_por_tipo}
@@ -597,9 +574,7 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
             pendientes.append({"codigo": "HOST_FUENTE_INCONSISTENTE", "detalle": str(identificador)})
             continue
         host_ok.append(f)
-    if incompletos & {"CAET", "CANT"}:
-        l3 = _resumen_estado("CANJE_CARGA_INCOMPLETA", valor=None)
-    elif len(ids_canje) != 2:
+    if len(ids_canje) != 2:
         l3 = _resumen_estado("FALTAN_CAET_CANT_PROCESADOS", valor=None)
     else:
         l3 = (calcular_l3_canje(canje_ok, ids_canje) if len(canje_ok) == len([x for x in canje if x.get("id_archivo") in ids_canje])
@@ -633,33 +608,15 @@ def construir_cierre(*, jornada: Mapping[str, Any], archivos: Sequence[Mapping[s
                         "detalle": "Parser F1 no aplica la condicion 4 de DEPO-F1-001: la especificacion no define como derivar CLASIFICACION_AMEX"})
     pendientes.append({"codigo": "CARTA_SECCIONES_PILOTO_PENDIENTES",
                         "detalle": "Verificar extraccion KAI160/BY483/BY485 observada en reunion 2026-11-03"})
-    if any(_texto(f.get("cod_error")) not in CODIGOS_SIN_ERROR_CANJE | {""} for f in canje_ok):
+    if any(_texto(f.get("cod_error")) not in ("", "00") for f in canje_ok):
         pendientes.append({"codigo": "CANJE_COD_ERROR_NO_HOMOLOGADO",
-                            "detalle": "COD_ERROR distinto de 00/T/S: no se homologa de manera automatica"})
+                            "detalle": "No convertir codigo S u otros a 00 de manera automatica"})
     plantilla = construir_plantilla_maestra(
         carta=filas_carta if id_carta else None,
-        canje=canje_ok if l3["estado"] not in ("FALTAN_CAET_CANT_PROCESADOS", "CANJE_ORIGEN_INCONSISTENTE",
-                                               "CANJE_CARGA_INCOMPLETA") else None,
+        canje=canje_ok if l3["estado"] not in ("FALTAN_CAET_CANT_PROCESADOS", "CANJE_ORIGEN_INCONSISTENTE") else None,
         depo=depo_ok if ids_depo else None,
         movimientos_host=movimientos_host if "HA22" in validos_por_tipo else None,
-        l8=l8,
-        incidencias_pmpd1322=None if "PMPD1322" in incompletos else incidencias_pmpd1322,
-        cmi_ha22=(decimal_exacto(cmi_ha22, "cmi_ha22", admite_nulo=False) if cmi_ha22 is not None else Decimal(0))
-                 if "HA22" in validos_por_tipo else None)
-    for tipo in incompletos & set(TIPOS):
-        marcar_carga_incompleta(plantilla, tipo)
-    plantilla["cobertura"] = control_cobertura
-    # G65: candidato desde MPLS5434; no suma en F57 hasta que Operaciones homologue la regla.
-    plantilla["rechazos_g65"] = calcular_g65(
-        None if "PMPD1322" in incompletos else incidencias_pmpd1322, id_archivo=id_pmpd1322,
-        movimientos_host=movimientos_host,
-        fuentes_host_procesadas=[t for t in FUENTES_HOST if t in validos_por_tipo])
-    if "PMPD1322" in incompletos:
-        plantilla["rechazos_g65"]["estado"] = "INSUMO_PMPD1322_CARGA_INCOMPLETA"
-    plantilla["control_pmrd8000"] = control_pmrd8000(
-        None if "PMRD8000" in incompletos else pmrd8000, id_archivo=id_pmrd8000)
-    if "PMRD8000" in incompletos:
-        plantilla["control_pmrd8000"]["estado"] = "INSUMO_PMRD8000_CARGA_INCOMPLETA"
+        l8=l8)
     cruces_diagnosticos = evaluar_reglas_cruce(reglas_cruce,
         canje=canje_ok, depo=depo_ok, carta=carta_ok, host=movimientos_host,
         ids_validos=validos_por_tipo, fecha_jornada=fecha,
@@ -762,7 +719,7 @@ def evaluar_reglas_cruce(reglas: Sequence[Mapping[str, Any]], *,
                     salidas.append({**base,"estado":"FILTRO_TX_NO_APROBADO"});continue
                 ff=[x for x in canje if x.get("id_archivo")==ids_validos[insumo] and
                     _texto(x.get("cuenta") if campo!="total_comision" else x.get("cuentas_comisiones"))==_texto(r.get("concepto")) and
-                    _texto(x.get("tx"))==tx and _texto(x.get("cod_error")) in CODIGOS_SIN_ERROR_CANJE]
+                    _texto(x.get("tx"))==tx and _texto(x.get("cod_error"))=="00"]
                 nulidad={"total_valor":"nulos_total","total_intercambio":"nulos_interc",
                          "total_comision":"nulos_comision"}[campo]
             elif insumo=="DEPO":

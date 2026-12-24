@@ -1,6 +1,5 @@
 from pathlib import Path
 from app.parsers.base import Parser
-from app.parsers._tarjeta import enmascarar_campo_tarjeta
 from app.ingestion.result import IngestionResult,RecordError
 from app.repositories.database import connection
 
@@ -130,7 +129,6 @@ def _persiste(cod_error,cuenta,cuenta_880,cuenta_comision):
 
 class CANTParser(Parser):
  tipo_insumo="CANT"
- version="2"  # 2: TARJETA enmascarada (BIN + 4 ultimos)
  def parse(self,source:Path):
   r=IngestionResult(self.tipo_insumo)
   descartes={}
@@ -142,8 +140,6 @@ class CANTParser(Parser):
    row["TX"]=_tx_normalizado(row["TX"])
    row["ESPACIOS"]=_canal(row["TX"],row["XX"])
    row["TIPO"]=_tipo(row["TARJETA"])
-   # PCI DSS: el BIN ya se uso para TIPO; se persiste solo BIN + 4 ultimos.
-   row["TARJETA"]=enmascarar_campo_tarjeta(row["TARJETA"])
    row["VL_INTERC"]=_vl_interc(row["TX"],row["TIPO"],row.pop("VL_INTERC_RAW"))
    row["COMISION_OP_EXITOSAS"]=_comision_op_exitosas(row["TX"],row["BIN_DEST"])
    row["TII_RECIBIDA_EMISOR_VISA_OP_REVER_VENTAS"]=_tii_recibida(row["TIPO"],row["TX"],row["VL_TOTAL"],row["VL_INTERC"])

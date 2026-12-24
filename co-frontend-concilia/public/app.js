@@ -158,7 +158,7 @@ function showApplication(user) {
   if (appStarted) return;
   appStarted = true;
   void checkHealth();
-  void restaurarVista();
+  void cargarPorFechaContable();
 }
 
 el('authRetry').addEventListener('click', () => { void redirectToLogin(); });
@@ -173,7 +173,6 @@ el('logoutButton').addEventListener('click', async () => {
     pollers.clear();
     appStarted = false;
     authRedirectStarted = false;
-    olvidarVista();
     // Si el backend pudo armar el RP-Initiated Logout contra Nauthilus,
     // hay que ir ahí (cierra también la sesión SSO del IdP) y no al
     // authorize de siempre, que solo la retomaría en silencio.
@@ -233,9 +232,6 @@ function nombreFuente(fuente) {
 const NOMBRE_INSUMO = {
   ISS: 'Posición Neta',
   VSS: 'VSS',
-  PMPD1322: 'PMPD1322 — MPLS5434',
-  PMPD1322_REDEBAN: 'PMPD1322 — MPLS5435',
-  PMRD8000: 'PMRD8000 — MRLS7801',
 };
 function nombreInsumo(tipo) {
   return NOMBRE_INSUMO[tipo] ?? tipo;
@@ -475,9 +471,9 @@ let detallePagina = 0;
 let detalleOrigenPanel = 'insumos';
 const DETALLE_PAGE_SIZE = 30;
 
-function abrirDetalle(idArchivo, origen = 'insumos', pagina = 0) {
+function abrirDetalle(idArchivo, origen = 'insumos') {
   detalleIdArchivo = idArchivo;
-  detallePagina = pagina;
+  detallePagina = 0;
   detalleOrigenPanel = origen;
   if (origen === 'insumos') insumosScrollY = window.scrollY;
   const link = el('btnVolverInsumos');
@@ -751,80 +747,13 @@ fechaInput.addEventListener('change', () => {
 });
 
 // ---- Navegación de pestañas (Insumos / Conciliación / Agente IA) ----
-function activarPanel(id, btn) {
+function go(id, btn) {
   document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
   el(id).classList.add('active');
   document.querySelectorAll('.nav button').forEach((b) => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
-}
-
-function go(id, btn) {
-  activarPanel(id, btn);
   window.scrollTo(0, 0);
-  if (id === 'ia') entrarAlAgente();
-  return id === 'conciliacion' ? entrarAConciliacion() : Promise.resolve();
-}
-
-// ---- Refrescar la página conserva la vista ----
-// Al salir se guarda dónde estaba la persona (pestaña, fecha, detalle, bloques,
-// búsqueda y scroll) y al cargar se vuelve ahí. sessionStorage: es propio de cada
-// pestaña del navegador; una pestaña nueva empieza en Insumos con la fecha de hoy.
-const CLAVE_VISTA = 'concilia.vista';
-const PANELES_MENU = ['insumos', 'conciliacion', 'ia'];
-
-function olvidarVista() {
-  try { sessionStorage.removeItem(CLAVE_VISTA); } catch { /* opcional */ }
-}
-
-function guardarVista() {
-  if (!appStarted) return; // sin sesión o cerrándola: no pisa lo guardado
-  const vista = {
-    panel: document.querySelector('.panel.active')?.id,
-    fecha: fechaInput.value,
-    scroll: window.scrollY,
-    archivo: { id: detalleIdArchivo, pagina: detallePagina, origen: detalleOrigenPanel },
-    cuenta: detalleCuentaActual,
-    bloques: [...bloquesPlantillaAbiertos],
-    filtroCuenta: filtroCuentaPlantilla,
-    cargaMasiva: plantillaVerCargaMasiva,
-  };
-  try { sessionStorage.setItem(CLAVE_VISTA, JSON.stringify(vista)); } catch { /* opcional */ }
-}
-window.addEventListener('pagehide', guardarVista);
-if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
-
-async function restaurarVista() {
-  let v = null;
-  try { v = JSON.parse(sessionStorage.getItem(CLAVE_VISTA)); } catch { /* dañada: vista inicial */ }
-  if (!v || !el(v.panel)?.classList.contains('panel')) { await cargarPorFechaContable(); return; }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v.fecha || '') && v.fecha <= HOY_ISO) {
-    fechaInput.value = v.fecha;
-  }
-  (v.bloques || []).forEach((b) => bloquesPlantillaAbiertos.add(b));
-  filtroCuentaPlantilla = String(v.filtroCuenta || '');
-  plantillaVerCargaMasiva = v.cargaMasiva !== false;
-
-  // Los detalles se abren encima de la pestaña de la que salieron.
-  const enCuenta = v.panel === 'detalleCuentaCredibanco' || (v.panel === 'detalleInsumo' && v.archivo?.origen === 'detalleCuentaCredibanco');
-  const base = PANELES_MENU.includes(v.panel) ? v.panel
-    : enCuenta || v.archivo?.origen === 'conciliacion' ? 'conciliacion' : 'insumos';
-  const boton = document.querySelector(`.nav button[onclick*="'${base}'"]`);
-  activarPanel(base, boton); // de una vez, para que no se vea pasar Insumos
-  await cargarPorFechaContable();
-  if (document.readyState === 'loading') await new Promise((ok) => { document.addEventListener('DOMContentLoaded', ok, { once: true }); });
-  const sigueEn = (id) => el(id).classList.contains('active'); // no mover a quien ya navegó
-  if (!sigueEn(base)) return;
-  await go(base, boton);
-  if (!sigueEn(base)) return;
-  if (enCuenta && v.cuenta) {
-    const c = v.cuenta;
-    const i = filasReporte.findIndex((f) => f.franquicia === c.franquicia && f.cuenta === c.cuenta && f.concepto === c.concepto);
-    if (c.plantillaFila) abrirDetallePlantilla(c.plantillaFila);
-    else if (i >= 0) abrirDetalleCuenta(i);
-    else if (c.franquicia === 'CREDIBANCO' && ultimoCierreCredibanco) abrirDetalleCuentaCredibanco(c.cuenta);
-  }
-  if (v.panel === 'detalleInsumo' && v.archivo?.id) abrirDetalle(v.archivo.id, v.archivo.origen, v.archivo.pagina || 0);
-  if (sigueEn(v.panel)) requestAnimationFrame(() => window.scrollTo(0, v.scroll || 0));
+  if (id === 'conciliacion') entrarAConciliacion();
 }
 
 // ---- Conciliación: diagnóstico real Credibanco F2 (ver cierre-credibanco) ----
@@ -904,7 +833,7 @@ function renderFechasConciliacion() {
 function entrarAConciliacion() {
   idJornadaConciliacion = idJornadaActiva;
   fechaConciliacion = jornadaActual?.fechaContable ?? null;
-  return cargarConciliacion();
+  void cargarConciliacion();
 }
 
 let cargaConciliacionSeq = 0;
@@ -1125,14 +1054,10 @@ function construirFilasReporte() {
 
 let filasReporte = [];
 
-// "plantilla" (principal): la Plantilla Maestra Credibanco, misma hoja que
-// diligencia Operaciones.
-// La "resumida" (11 columnas, solo netos) ya no se ofrece como vista: su tabla
-// se sigue armando oculta porque los KPI y la trazabilidad salen de ella.
-// "mastercard": filas del archivo PMD con la estructura de su hoja (producto,
-// nivel, débito, crédito, total), las mismas que usa el cuadre Redeban.
-const VISTAS_RESULTADO = ['plantilla', 'mastercard'];
-let vistaResultado = 'plantilla';
+// "resumida": 11 columnas, solo netos (maqueta v3.0).
+// "detallada": Debe/Haber/Neto por fuente Host y el valor Host comparado.
+const VISTAS_RESULTADO = ['resumida', 'detallada'];
+let vistaResultado = 'resumida';
 try {
   const guardada = localStorage.getItem('concilia.vistaResultado');
   if (VISTAS_RESULTADO.includes(guardada)) vistaResultado = guardada;
@@ -1140,6 +1065,9 @@ try {
 
 const COLUMNAS_RESULTADO = {
   resumida: ['Franquicia', 'Cuenta', 'VL Total', 'Valor intercambio', 'HA22 Neto', 'HA26 Neto', 'HA32 Neto',
+    'Total rechazos', 'Diferencia', 'Estado conciliación', 'Acción'],
+  detallada: ['Franquicia', 'Cuenta', 'VL Total', 'Valor intercambio', 'HA22 Debe', 'HA22 Haber', 'HA22 Neto',
+    'HA26 Debe', 'HA26 Haber', 'HA26 Neto', 'HA32 Debe', 'HA32 Haber', 'HA32 Neto', 'Valor Host',
     'Total rechazos', 'Diferencia', 'Estado conciliación', 'Acción'],
 };
 
@@ -1164,9 +1092,12 @@ function estadoHtml(f) {
   return `<span class="tag ${cls}" title="${esc(f.estado)}">${esc(txt)}</span>${f.diferencia != null && f.aprobada === false ? TAG_SIN_APROBAR : ''}${sub}`;
 }
 
-function filaReporteHtml(f, i) {
+function filaReporteHtml(f, i, vista) {
   const cuenta = `<a href="#" onclick="abrirDetalleCuenta(${i});return false;">${esc(f.cuenta || '—')}</a>${f.concepto ? `<span class="reconCuentaSub">${esc(f.concepto)}</span>` : ''}`;
-  const host = FUENTES_HOST.map((tx) => celdaHost(f, tx, 'neto')).join('');
+  const host = vista === 'resumida'
+    ? FUENTES_HOST.map((tx) => celdaHost(f, tx, 'neto')).join('')
+    : FUENTES_HOST.map((tx) => celdaHost(f, tx, 'debe') + celdaHost(f, tx, 'haber') + celdaHost(f, tx, 'neto')).join('')
+      + `<td class="num">${money(f.valorHost)}</td>`;
   const texto = `${f.cuenta} ${f.concepto || ''}`.toLowerCase();
   return `<tr data-i="${i}" data-franquicia="${esc(f.franquicia)}" data-grupo="${grupoEstado(f.estado)}" data-texto="${esc(texto)}">
       <td>${esc(f.franquicia)}</td><td>${cuenta}</td>
@@ -1182,27 +1113,15 @@ function trmCardHtml() {
   const vd = ultimaConciliacionVisa;
   if (!vd) return '';
   const m = (vd.liquidacion?.celdas || {}).M169 || {};
-  const hay = m.valor != null;
+  const vigente = m.valor != null
+    ? `TRM vigente: <b>${numVisa(m.valor, 4)}</b>`
+    : 'Sin TRM capturada: la liquidación VISA no se calcula hasta confirmarla.';
   return `<div class="trmCard">
-      <h4>TRM de la jornada</h4>
-      <div class="trmAviso${hay ? ' ok' : ''}">${hay ? `TRM vigente: <b>${numVisa(m.valor, 4)}</b>` : 'TRM pendiente de ingreso manual'}</div>
-      <p class="trmJornada">Jornada ${Number(idJornadaConciliacion)} | Fecha contable ${esc(fechaConciliacion || '—')}</p>
-      <label class="trmEtiqueta" for="trmJornadaInput">TRM COP/USD (hasta cuatro decimales):</label>
-      <div class="trmAviso">${hay ? 'Para corregirla, escribe el valor nuevo y confírmalo.' : 'Ingrese la TRM para confirmar: la liquidación VISA no se calcula hasta confirmarla.'}</div>
-      <div class="trmFila">
-        <input type="text" inputmode="decimal" id="trmJornadaInput" placeholder="Ejemplo: 3326.9600">
-        <button type="button" class="btn" id="btnConfirmarTrm">Confirmar TRM</button>
-        <span id="trmMensaje" class="muted" role="status" aria-live="polite"></span>
-      </div>
+      <div><h4>TRM de la jornada</h4><div class="muted" style="font-size:9px">${vigente}</div></div>
+      <input type="text" inputmode="decimal" id="trmJornadaInput" placeholder="ej. 4012.3456" aria-label="TRM de la jornada">
+      <button type="button" class="btn" id="btnConfirmarTrm">Confirmar TRM</button>
+      <span id="trmMensaje" class="muted" role="status" aria-live="polite" style="font-size:9px"></span>
     </div>`;
-}
-
-function errorCapturaVisa(detalle) {
-  if (detalle === 'TRM_FUERA_DE_RANGO') return 'la TRM debe estar entre 1.000 y 10.000. Revisa la coma o el punto decimal (ej. 3486,37).';
-  if (detalle === 'TRM_NO_POSITIVA') return 'la TRM debe ser mayor que cero.';
-  if (/^VALOR_INVALIDO/.test(detalle)) return `valor no válido (${detalle.split(':')[1] || ''}). Ej. 3486,37 o 3486.37.`;
-  if (/^DEMASIADOS_DECIMALES/.test(detalle)) return `demasiados decimales (${detalle.split(':')[1] || ''}).`;
-  return detalle;
 }
 
 async function confirmarTrm() {
@@ -1227,7 +1146,7 @@ async function confirmarTrm() {
   if (!r.ok) {
     let detalle = `HTTP ${r.status}`;
     try { const j = await r.json(); detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* sin cuerpo */ }
-    msg.textContent = `No se pudo guardar: ${errorCapturaVisa(detalle)}`;
+    msg.textContent = `No se pudo guardar: ${detalle}`;
     boton.disabled = false;
     return;
   }
@@ -1259,7 +1178,7 @@ function renderReporteUnificado() {
   const previos = { q: el('reconQ')?.value || '', fr: el('reconFr')?.value || '', st: el('reconSt')?.value || '' };
   const opcionesEstado = Object.entries(GRUPOS_ESTADO).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
   res.innerHTML = `
-    <div class="toolbar section" data-solo-resumida>
+    <div class="toolbar section">
       <input id="reconQ" class="search" oninput="filterResultadoRows()" placeholder="Buscar cuenta o concepto..." aria-label="Buscar cuenta o concepto">
       <select id="reconFr" class="select" onchange="filterResultadoRows()" aria-label="Filtrar por franquicia">
         <option value="">Todas las franquicias</option>
@@ -1271,21 +1190,21 @@ function renderReporteUnificado() {
         <option value="">Todos los estados</option>${opcionesEstado}
       </select>
     </div>
-    ${trmCardHtml()}
     <div class="reconTitleRow">
-      <h3>Reporte Maestro · Cuentas parametrizadas</h3>
-      <span class="reconMeta" id="reconMetaTotal" data-solo-resumida></span>
+      <h3>Resultados de conciliación</h3>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span class="reconMeta" id="reconMetaTotal"></span>
+        <button type="button" class="btn" id="btnVerPlantillaMaestra" onclick="abrirPlantillaMaestra()">Ver Plantilla Maestra</button>
+        <div class="actionbar" role="group" aria-label="Vista de la tabla" style="margin-top:0">
+          <button type="button" class="btn" data-vista-resultado="resumida" onclick="cambiarVistaResultado('resumida')">Vista resumida</button>
+          <button type="button" class="btn" data-vista-resultado="detallada" onclick="cambiarVistaResultado('detallada')">Vista detallada</button>
+        </div>
+      </div>
     </div>
-    <div class="vistaTabs" role="group" aria-label="Vista de resultados">
-      <button type="button" class="vistaTab" data-vista-resultado="plantilla" onclick="cambiarVistaResultado('plantilla')"><b>Visa</b><small>Plantilla Maestra</small></button>
-      <button type="button" class="vistaTab" data-vista-resultado="mastercard" onclick="cambiarVistaResultado('mastercard')"><b>Mastercard</b><small>Formato PMD</small></button>
-    </div>
-    <div id="reconAvisosCobertura"></div>
-    <div id="reconVistaPlantilla"></div>
-    <div id="reconVistaMastercard"></div>
-    <div class="card" style="padding:0" data-solo-resumida><div class="tableScroll"><table class="reconTable"><thead id="reconHead"></thead><tbody id="reconBody"></tbody></table></div></div>
-    <p class="filterHint" data-solo-resumida>VL Total: valor de origen de la franquicia (Credibanco: total del concepto; Redeban: neto PMD; Visa: valor esperado del asiento). Valor intercambio: valor de la franquicia que compara la regla Credibanco. Subrayado: la fuente Host que se compara para esa cuenta; HA22, HA26 y HA32 no se suman entre sí. —: no disponible / sin movimientos Host. Total rechazos: sin fuente calculada todavía.</p>
-    <div class="actionbar" style="justify-content:flex-end" data-solo-resumida>
+    ${trmCardHtml()}
+    <div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead id="reconHead"></thead><tbody id="reconBody"></tbody></table></div></div>
+    <p class="filterHint">VL Total: valor de origen de la franquicia (Credibanco: total del concepto; Redeban: neto PMD; Visa: valor esperado del asiento). Valor intercambio: valor de la franquicia que compara la regla Credibanco. Subrayado: la fuente Host que se compara para esa cuenta; HA22, HA26 y HA32 no se suman entre sí. —: no disponible / sin movimientos Host. Total rechazos: sin fuente calculada todavía.</p>
+    <div class="actionbar" style="justify-content:flex-end">
       <button type="button" class="btn" onclick="exportarResultadosCsv()">Exportar CSV</button>
       <button type="button" class="btn" onclick="toggleTrazabilidadHost()">Ver trazabilidad Host (${cuentasHostObservadas})</button>
     </div>`;
@@ -1300,39 +1219,16 @@ function renderTablaResultado() {
   const head = el('reconHead');
   const body = el('reconBody');
   if (!head || !body) return;
-  // La tabla resumida se arma siempre (filtros y CSV la usan); en la vista
-  // Plantilla Maestra solo se oculta.
-  const cols = COLUMNAS_RESULTADO.resumida;
+  const cols = COLUMNAS_RESULTADO[vistaResultado];
   head.innerHTML = `<tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>`;
   body.innerHTML = filasReporte.length
-    ? filasReporte.map((f, i) => filaReporteHtml(f, i)).join('')
+    ? filasReporte.map((f, i) => filaReporteHtml(f, i, vistaResultado)).join('')
     : `<tr><td colspan="${cols.length}" class="muted">Sin resultados para esta jornada (faltan insumos procesados).</td></tr>`;
   document.querySelectorAll('[data-vista-resultado]').forEach((b) => {
     const activa = b.dataset.vistaResultado === vistaResultado;
     b.classList.toggle('primary', activa);
     b.setAttribute('aria-pressed', String(activa));
   });
-  const esPlantilla = vistaResultado === 'plantilla';
-  const esMastercard = vistaResultado === 'mastercard';
-  const avisos = el('reconAvisosCobertura');
-  if (avisos) avisos.innerHTML = avisoCoberturaHtml();
-  document.querySelectorAll('#reconResultados [data-solo-resumida]').forEach((x) => { x.hidden = esPlantilla || esMastercard; });
-  const mastercard = el('reconVistaMastercard');
-  if (mastercard) {
-    mastercard.hidden = !esMastercard;
-    if (esMastercard) renderVistaMastercardPmd(mastercard);
-    else mastercard.replaceChildren();
-  }
-  const plantilla = el('reconVistaPlantilla');
-  if (plantilla) {
-    plantilla.hidden = !esPlantilla;
-    if (esPlantilla) renderPaginaPlantillaMaestra(plantilla);
-    else plantilla.replaceChildren();
-  }
-  if (esPlantilla || esMastercard) {
-    const traz = el('reconTrazabilidad');
-    if (traz) traz.hidden = true;
-  }
   filterResultadoRows();
 }
 
@@ -1388,9 +1284,11 @@ function exportarResultadosCsv() {
     .map((r) => filasReporte[Number(r.dataset.i)]);
   if (!visibles.length) { toast('No hay filas para exportar.'); return; }
   const host = (f, tx, campo) => (sinDatoHost(f.host[tx]) ? '' : numeroCsv(f.host[tx][campo]));
-  const cols = ['Franquicia', 'Cuenta', 'Concepto', ...COLUMNAS_RESULTADO.resumida.slice(2).filter((c) => c !== 'Acción')];
+  const cols = ['Franquicia', 'Cuenta', 'Concepto', ...COLUMNAS_RESULTADO[vistaResultado].slice(2).filter((c) => c !== 'Acción')];
   const filas = visibles.map((f) => {
-    const hostCols = FUENTES_HOST.map((tx) => host(f, tx, 'neto'));
+    const hostCols = vistaResultado === 'resumida'
+      ? FUENTES_HOST.map((tx) => host(f, tx, 'neto'))
+      : [...FUENTES_HOST.flatMap((tx) => [host(f, tx, 'debe'), host(f, tx, 'haber'), host(f, tx, 'neto')]), numeroCsv(f.valorHost)];
     return [celdaCsv(f.franquicia), celdaCsv(f.cuenta), celdaCsv(f.concepto), numeroCsv(f.vlTotal), numeroCsv(f.valorIntercambio),
       ...hostCols, numeroCsv(f.totalRechazos), numeroCsv(f.diferencia),
       celdaCsv(textoEstadoCsv(f.estado))].join(';');
@@ -1419,13 +1317,16 @@ function toggleTrazabilidadHost() {
   destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// "Análisis IA": le pregunta al Agente IA por la cuenta de la fila (ver agente.js).
+// "Análisis IA": abre el Agente IA (vista previa, no funcional) con los
+// valores reales de la fila.
 function analizarConIA(i) {
   const f = filasReporte[i];
   if (!f) return;
   go('ia', document.querySelectorAll('.nav button')[2]);
-  preguntarAgente(`Analiza la cuenta ${f.cuenta} de ${f.franquicia} en la jornada ${fechaConciliacion}: `
-    + 'de qué se compone, por qué está en ese estado y, si hay diferencia, qué la podría explicar.');
+  el('aiCaseTitle').textContent = `Caso · ${f.franquicia} / Cuenta ${f.cuenta}`;
+  el('aiValFranquicia').textContent = money(f.valorFranquicia);
+  el('aiValHost').textContent = money(f.valorHost);
+  el('caseDiff').textContent = money(f.diferencia);
 }
 
 function filterCruceRows() {
@@ -1442,7 +1343,6 @@ function filterCruceRows() {
 // interna · Host, B. Insumos externos, C. Resultado de conciliación y
 // Evidencias de origen. Sirve para las tres franquicias.
 let detalleCuentaOrigenScrollY = 0;
-let detalleCuentaActual = null; // cuenta abierta, para volver a ella al refrescar
 
 function mostrarPanelDetalleCuenta() {
   detalleCuentaOrigenScrollY = window.scrollY;
@@ -1469,46 +1369,6 @@ function abrirDetalleCuentaCredibanco(cuenta) {
   }
   mostrarPanelDetalleCuenta();
   renderDetalleCuenta({ franquicia: 'CREDIBANCO', cuenta, concepto: null, host: hostDesdeCredibanco(fuentes, null), cruce: null });
-}
-
-// Desde una fila de la Plantilla Maestra: mismo detalle de cuenta, más la
-// sección con las filas de la plantilla que usan esa cuenta.
-let filasPlantillaActual = [];
-function abrirDetallePlantilla(fila) {
-  const pf = filasPlantillaActual.find((x) => x.fila === fila);
-  if (!pf?.cuenta) return;
-  const i = filasReporte.findIndex((f) => f.franquicia === 'CREDIBANCO' && f.cuenta === pf.cuenta);
-  let base = filasReporte[i];
-  if (!base) {
-    const fuentes = {};
-    for (const h of ultimoCierreCredibanco?.host_por_cuenta_y_fuente || []) {
-      if (h.cuenta === pf.cuenta) fuentes[h.fuente] = h;
-    }
-    base = { franquicia: 'CREDIBANCO', cuenta: pf.cuenta, concepto: null, host: hostDesdeCredibanco(fuentes, null), cruce: null };
-  }
-  mostrarPanelDetalleCuenta();
-  renderDetalleCuenta({ ...base, concepto: pf.concepto, plantillaFila: fila });
-}
-
-function seccionPlantillaCuenta(f) {
-  const filas = filasPlantillaActual.filter((x) => x.tipo === 'linea' && x.cuenta === f.cuenta);
-  const html = filas.map((x) => {
-    const conValor = x.fuente != null;
-    const estado = conValor
-      ? (x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula))
-      : x.sinDevolucion ? TAG_SIN_DEVOLUCION : '<span class="tag info">Sin fuente automática</span>';
-    const origen = [x.notaMotor, x.formula, x.nota].filter(Boolean).map(esc).join('<br>');
-    const sel = x.fila === f.plantillaFila ? ' style="background:#fff8e1"' : '';
-    return `<tr${sel}><td class="num">${x.fila}</td><td>${esc(x.concepto)}</td><td class="num">${conValor ? money(x.debito) : '—'}</td>
-      <td class="num">${x.g65?.valor != null ? `<i title="Candidato MPLS5434: no suma">${money(x.g65.valor)}</i>` : conValor ? money(x.credito) : '—'}</td>
-      <td>${esc(x.g65 ? 'MPLS5434' : (x.fuente || ''))}</td><td>${x.g65 ? tagG65(x.g65) : estado}</td><td class="muted">${origen || '—'}</td></tr>`;
-  }).join('');
-  return `<div class="card section">
-      <h3>Plantilla Maestra · fila ${Number(f.plantillaFila)}</h3>
-      <p class="friendlyNote">Filas de la Plantilla Maestra con la cuenta ${esc(f.cuenta)} (resaltada la que abriste). Las de captura manual cuentan como 0 hasta que el sistema tenga su fuente.</p>
-      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fila</th><th>Concepto</th><th>Débito</th><th>Crédito</th><th>Fuente</th><th>Estado</th><th>Origen / fórmula</th></tr></thead>
-      <tbody>${html}</tbody></table></div>
-    </div>`;
 }
 
 function volverAConciliacion() {
@@ -1635,7 +1495,6 @@ function evidenciasHtml(f, crucesCuenta) {
 }
 
 function renderDetalleCuenta(f) {
-  detalleCuentaActual = { franquicia: f.franquicia, cuenta: f.cuenta, concepto: f.concepto, plantillaFila: f.plantillaFila };
   const cont = el('detalleCuentaCredibancoContent');
   if (!cont) return;
   const filasA = FUENTES_HOST.map((tx) => {
@@ -1660,8 +1519,6 @@ function renderDetalleCuenta(f) {
   }
   cont.innerHTML = `
     <div class="head"><div><h1>Detalle de conciliación · ${esc(f.cuenta)}</h1><p>${esc(f.franquicia)}${f.concepto ? ` · ${esc(f.concepto)}` : ''} · Fecha contable ${esc(fechaConciliacion || '—')}</p></div></div>
-    ${f.plantillaFila ? seccionPlantillaCuenta(f) : ''}
-    ${f.cuenta === '196095001830' && ultimoCierreCredibanco?.plantilla_maestra?.rechazos_g65 ? seccionRechazosG65(ultimoCierreCredibanco.plantilla_maestra.rechazos_g65) : ''}
     <div class="card section">
       <h3>A. Contabilidad interna · Host</h3>
       <p class="friendlyNote">Neto = Debe − Haber. HA22, HA26 y HA32 no se suman entre sí.</p>
@@ -1740,7 +1597,6 @@ async function cargarCierreCredibanco() {
   }
   const d = await r.json();
   ultimoCierreCredibanco = d;
-  await cargarCapturasPlantilla();
   const pendRows = (d.pendientes || [])
     .map((p) => `<tr><td>${esc(p.codigo || p.estado || '')}</td><td>${esc(p.detalle || p.mensaje || JSON.stringify(p))}</td></tr>`)
     .join('');
@@ -1881,219 +1737,25 @@ const ESTADO_PLANTILLA_LABEL = {
   VALOR_FIJO_EXCEL: 'Valor fijo',
   CELDA_MANUAL_VACIA: 'Captura manual',
   SIN_MOVIMIENTO_HOST: 'Sin movimiento Host',
-  CAPTURA_MANUAL: 'Digitado',
-  LADO_POR_CONFIRMAR: 'Confirmar débito/crédito',
 };
-
-// ---- Captura en pantalla de filas sin fuente automática ----
-// Clave "<fila><D|C>" de la hoja VISA (D = débito F, C = crédito G). Se guardan
-// en CON_PLANTILLA_CAPTURA_MANUAL con historial (ver plantilla-maestra/capturas).
-let capturasPlantilla = new Map();
-
-async function cargarCapturasPlantilla() {
-  capturasPlantilla = new Map();
-  if (!idJornadaConciliacion) return;
-  try {
-    const r = await apiFetch(`${API}/jornadas/${idJornadaConciliacion}/plantilla-maestra/capturas`);
-    if (!r.ok) return;
-    const j = await r.json();
-    for (const c of j.capturas || []) capturasPlantilla.set(`${c.fila}${c.lado}`, c);
-  } catch { /* sin capturas: la página igual se muestra */ }
-}
-
-// Acepta formato colombiano (47.049.982.797 o 1.234,56) y el de punto decimal (4012.35).
-function normalizarNumeroCaptura(texto) {
-  let t = String(texto || '').replace(/[\s$]/g, '');
-  if (!t) return '';
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
-  else if ((t.match(/\./g) || []).length > 1 || /^-?\d{1,3}\.\d{3}$/.test(t)) t = t.replace(/\./g, '');
-  return t;
-}
-
-// Guardado automático: al salir de una casilla digitada (evento change) se guarda;
-// mientras se escribe, recalcularPlantillaEnVivo() actualiza subtotales y totales.
-let guardandoPlantilla = null;
-let guardarPlantillaOtraVez = false;
-
-async function guardarCapturasPlantilla() {
-  if (guardandoPlantilla) { guardarPlantillaOtraVez = true; return guardandoPlantilla; }
-  guardandoPlantilla = guardarCapturasPlantillaAhora();
-  try { await guardandoPlantilla; } finally { guardandoPlantilla = null; }
-  if (guardarPlantillaOtraVez) { guardarPlantillaOtraVez = false; await guardarCapturasPlantilla(); }
-}
-
-async function guardarCapturasPlantillaAhora() {
-  const msg = el('capturaPlantillaMensaje');
-  const valores = {};
-  for (const inp of document.querySelectorAll('#tablaPlantillaMaestra input.capPlantilla')) {
-    const celda = inp.dataset.celda;
-    const nuevo = normalizarNumeroCaptura(celda.endsWith('R') ? inp.value.replace(/[/.\-]/g, '') : inp.value);
-    if (nuevo && !/^-?\d+(\.\d{1,4})?$/.test(nuevo)) {
-      if (msg) msg.textContent = `Valor no válido en la fila ${parseInt(celda, 10)}: ${inp.value}. No se guardó.`;
-      return;
-    }
-    const actual = capturasPlantilla.get(celda)?.valor ?? '';
-    if (nuevo === '' && actual === '') continue;
-    if (nuevo !== '' && actual !== '' && Number(nuevo) === Number(actual)) continue;
-    valores[celda] = nuevo === '' ? null : nuevo;
-  }
-  if (!Object.keys(valores).length) return;
-  if (msg) msg.textContent = 'Guardando…';
-  let r;
-  try {
-    r = await apiFetch(`${API}/jornadas/${idJornadaConciliacion}/plantilla-maestra/capturas`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ valores, observacion: 'Digitado en Plantilla Maestra' }),
-    });
-  } catch (e) {
-    if (msg) msg.textContent = `No se pudo guardar: ${e.message || e}`;
-    return;
-  }
-  if (!r.ok) {
-    let detalle = `HTTP ${r.status}`;
-    try { const j = await r.json(); detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* sin cuerpo */ }
-    if (msg) msg.textContent = `No se pudo guardar: ${detalle}`;
-    return;
-  }
-  const j = await r.json();
-  capturasPlantilla = new Map((j.capturas || []).map((c) => [`${c.fila}${c.lado}`, c]));
-  // Redibuja sin perder la casilla donde está escribiendo la persona.
-  const activo = document.activeElement?.matches?.('#tablaPlantillaMaestra input.capPlantilla') ? document.activeElement : null;
-  const foco = activo && { celda: activo.dataset.celda, valor: activo.value, pos: activo.selectionStart };
-  renderPaginaPlantillaMaestra(contPaginaPlantilla);
-  if (foco) {
-    const inp = document.querySelector(`#tablaPlantillaMaestra input.capPlantilla[data-celda="${foco.celda}"]`);
-    if (inp) {
-      inp.value = foco.valor;
-      inp.focus();
-      try { inp.setSelectionRange(foco.pos, foco.pos); } catch { /* sin cursor */ }
-      recalcularPlantillaEnVivo();
-    }
-  }
-  const m = el('capturaPlantillaMensaje');
-  const n = Object.keys(valores).length;
-  if (m) m.textContent = `${n === 1 ? 'Valor guardado' : `${n} valores guardados`} a las ${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })} · se recalcula al escribir y se guarda al salir de la casilla`;
-}
-
-// Recalcula en pantalla subtotales, totales F201/G201 y la diferencia F202 con lo
-// que hay escrito en las casillas, sin guardar ni redibujar la tabla.
-function recalcularPlantillaEnVivo() {
-  const p = ultimoCierreCredibanco?.plantilla_maestra;
-  if (!p) return;
-  const borrador = new Map(capturasPlantilla);
-  for (const inp of document.querySelectorAll('#tablaPlantillaMaestra input.capPlantilla')) {
-    const celda = inp.dataset.celda;
-    if (celda.endsWith('R')) continue;
-    const n = normalizarNumeroCaptura(inp.value);
-    const ok = n === '' || /^-?\d+(\.\d{1,4})?$/.test(n);
-    inp.classList.toggle('capInvalida', !ok);
-    if (!ok) continue;
-    if (n === '') borrador.delete(celda);
-    else borrador.set(celda, { ...(borrador.get(celda) || {}), valor: n });
-  }
-  const guardadas = capturasPlantilla;
-  let filas;
-  capturasPlantilla = borrador;
-  try { ({ filas } = construirPlantillaExcel(p, ultimaConciliacionVisa)); } finally { capturasPlantilla = guardadas; }
-  const poner = (nodo, v) => { if (nodo) nodo.innerHTML = nodo.tagName === 'TD' ? `<b>${money(v)}</b>` : money(v); };
-  for (const f of filas) {
-    if (f.tipo === 'subtotal' || f.tipo === 'total') {
-      const k = CSS.escape(f.clave || `F${f.fila}`);
-      document.querySelectorAll(`#tablaPlantillaMaestra tr[data-sub="${k}"]`).forEach((tr) => {
-        poner(tr.querySelector('[data-v="D"]'), f.debito);
-        poner(tr.querySelector('[data-v="C"]'), f.credito);
-      });
-      const card = document.querySelector(`#tablaPlantillaMaestra [data-bloque-card="${k}"]`);
-      poner(card?.querySelector('[data-tot="D"]'), f.debito);
-      poner(card?.querySelector('[data-tot="C"]'), f.credito);
-      if (f.tipo === 'total') { poner(el('pmTotalDebito'), f.debito); poner(el('pmTotalCredito'), f.credito); }
-    } else if (f.tipo === 'diferencia') {
-      poner(el('pmDiferencia'), f.diferencia);
-      const tr = document.querySelector('#tablaPlantillaMaestra tr[data-sub="DIF"]');
-      poner(tr?.querySelector('[data-v="DIF"]'), f.diferencia);
-      const ok = Math.abs(f.diferencia || 0) < 1;
-      const tag = tr?.querySelector('[data-v="TAG"]');
-      if (tag) tag.innerHTML = `<span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span>`;
-    }
-  }
-}
-
-document.addEventListener('input', (e) => {
-  if (e.target.matches?.('#tablaPlantillaMaestra input.capPlantilla')) recalcularPlantillaEnVivo();
-});
-document.addEventListener('change', (e) => {
-  if (e.target.matches?.('#tablaPlantillaMaestra input.capPlantilla')) void guardarCapturasPlantilla();
-});
 
 function tagPlantilla(estado, titulo = '') {
   return `<span class="tag ${badgeForPlantilla(estado)}" title="${esc(titulo || estado || '')}">${esc(ESTADO_PLANTILLA_LABEL[estado] || estado || '—')}</span>`;
 }
 
-// La página sigue el formato de la hoja VISA de "00_Soportes Carga Masiva"
-// (PLANTILLA_MAESTRA_LAYOUT): mismas filas y orden, columnas CUENTA, CONCEPTO,
-// NIT, REFE, DEBITO, CREDITO y las de carga masiva (H-N, P-R) con las
-// fórmulas de la hoja. Cada fila calculada por el motor se ubica por
-// cuenta + concepto (no por número de fila: el motor numera con la versión
-// anterior de la plantilla).
+// La página sigue el formato de la hoja que diligencia Operaciones
+// (PLANTILLA_MAESTRA_LAYOUT, generado del Excel del 13-nov): mismas filas,
+// mismo orden, secciones y subtotales al pie con las fórmulas del Excel.
+// Cada fila calculada por el motor se ubica por cuenta + concepto (no por
+// número de fila, porque la plantilla del motor es una versión anterior).
 const normConceptoPlantilla = (s) => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();
 
-// Fila de la cuenta 196095001830 donde la hoja pone los rechazos PMPD1322 (G65 en la versión anterior).
-const CUENTA_RECHAZOS_PLANTILLA = '196095001830';
-const CONCEPTO_RECHAZOS_PLANTILLA = '017-RECH CJE RECIBIDO NAL TC PMPD1322';
-
-// Fecha de la jornada como en E2 de la hoja (DDMMAA).
-function fechaRefePlantilla(fecha) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fecha || ''));
-  return m ? `${m[3]}${m[2]}${m[1].slice(2)}` : '';
-}
-
-// DDMMAA del día calendario anterior, sin cero inicial (como lo guarda Excel: 91226).
-function refeDiaAnteriorPlantilla(fechaRefe) {
-  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(fechaRefe || '');
-  if (!m) return '';
-  const d = new Date(Date.UTC(2000 + Number(m[3]), Number(m[2]) - 1, Number(m[1]) - 1));
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  return String(Number(`${dd}${mm}${String(d.getUTCFullYear()).slice(2)}`));
-}
-
-// Columnas de carga masiva de la hoja (H-N, P-R) para una línea.
-function cargaMasivaPlantilla(f, fechaRefe) {
-  const cuenta = String(f.cuenta || '');
-  const concepto = String(f.concepto || '');
-  const centro = cuenta === '411514023' ? '17'
-    : cuenta === '299095038' ? '1258'
-      : cuenta === '196095001813' && concepto.slice(0, 9) === '017-REPRE' ? '17'
-        : (cuenta[0] === '4' || cuenta[0] === '5') ? '931' : '17';
-  // Fila 4: E4 = "17"&MID(E2,3,2)&MID(E2,1,2) (Cuadre credibanco 131126) = 17 + MM + DD.
-  // Fila 191: "26" + MM + DD (261210 el 10-12). Fila 112 (comisiones ATM): día
-  // anterior en DMMAA sin cero inicial (91226 el 10-12, 20726 el 03-07).
-  const mmdd = fechaRefe ? `${fechaRefe.slice(2, 4)}${fechaRefe.slice(0, 2)}` : '';
-  // Filas 16-23: fecha original de la operación (MPLC5434), la calcula el backend.
-  const refe = f.refe != null ? f.refe : f.refe_17mmdd ? (mmdd ? `17${mmdd}` : '')
-    : f.refe_26mmdd ? (mmdd ? `26${mmdd}` : '')
-    : f.refe_dia_anterior ? refeDiaAnteriorPlantilla(fechaRefe)
-    : f.refe_fija != null ? f.refe_fija : (f.refe_prefijo != null ? `${f.refe_prefijo}${fechaRefe}` : '');
-  const conValor = f.fuente != null;
-  // Cuadre credibanco 131126 (H48, K182): diferencia en cambio "519095145 (d) o
-  // 411595196 (h)": si el valor va al crédito se carga a la 411595196.
-  const cuentaCM = cuenta === '519095145' && Number(f.credito || 0) !== 0 && !Number(f.debito || 0)
-    ? '411595196' : cuenta;
-  return {
-    refe,
-    H: centro,
-    I: cuentaCM.slice(0, 12),
-    J: 'COP',
-    K: '001300175100837295',
-    L: `${f.nit || ''}${refe}`,
-    M: conValor ? Math.round((Number(f.debito || 0) - Number(f.credito || 0)) * 100) / 100 : null,
-    N: concepto.slice(0, 22),
-    P: 3,
-    Q: '860032909',
-    R: 7,
-  };
-}
+// Controles que la hoja calcula al lado de un subtotal.
+const CONTROL_SUBTOTAL_PLANTILLA = {
+  42: ['J40_VALIDACION_CANJE_ENVIADO', 'J40 · Validación canje enviado (debe dar 0)'],
+  98: ['J90_VALIDACION_CANJE_RECIBIDO_CARTA', 'J90 · Validación canje recibido vs Carta (debe dar 0)'],
+  123: ['H103_VALIDACION_DEPOSITOS', 'H103 · Validación depósitos'],
+};
 
 function ubicarFilasMotor(p, layout) {
   const lineas = layout.filter((x) => x.tipo === 'linea');
@@ -2112,7 +1774,7 @@ function ubicarFilasMotor(p, layout) {
   return { porFila, sinUbicar };
 }
 
-// Evalúa las fórmulas de subtotal del Excel: SUM(F126:F197), +F198+SUM(F118:F125), +F201-G201.
+// Evalúa las fórmulas de subtotal del Excel: SUM(F6:F41), +F98+F56+F42, +F211-G211.
 function evaluarFormulaPlantilla(formula, valores) {
   if (!formula) return null;
   let expr = String(formula).replace(/^=/, '');
@@ -2121,8 +1783,6 @@ function evaluarFormulaPlantilla(formula, valores) {
     for (let r = Number(a); r <= Number(b); r += 1) t += valores.get(r)?.[col] || 0;
     return `+${t}`;
   });
-  // F{CLAVE}: subtotal de bloque (filas del layout sin número, con "clave").
-  expr = expr.replace(/([FG])\{(\w+)\}/g, (_, col, clave) => `+${valores.get(clave)?.[col] || 0}`);
   let total = 0;
   const re = /([+-]?)\s*(?:([FG])(\d+)|(-?\d+(?:\.\d+)?))/g;
   let m;
@@ -2133,54 +1793,11 @@ function evaluarFormulaPlantilla(formula, valores) {
   return total;
 }
 
-// Filas que se pueden digitar si no hay lógica de extracción (igual que el backend).
-const FILA_CAPTURA_MIN = 4;
-const FILA_CAPTURA_MAX = 29;
-// Cuadre canje manual (filas 42-54): sus filas sin fuente automática también se digitan.
-const FILAS_CAPTURA_MANUAL = [42, 54];
-const esFilaCapturable = (fila) => (fila >= FILA_CAPTURA_MIN && fila <= FILA_CAPTURA_MAX)
-  || (fila >= FILAS_CAPTURA_MANUAL[0] && fila <= FILAS_CAPTURA_MANUAL[1]);
-
-// Devolución ventas (filas 16-23): la Carta (CAI 160 A, código 16) llena una fila
-// por BIN con envío. Si ya se leyó, las filas sobrantes no tienen nada por digitar.
-const CUENTA_DEVOLUCION_VENTAS = '196095001859';
-const TAG_SIN_DEVOLUCION = '<span class="tag info" title="La Carta (CAI 160 A, código 16) no trae más BIN con devolución de ventas: no hay nada por digitar.">Sin devolución</span>';
-
-const MOTIVO_REFE = {
-  CALCULADO: 'Fecha original de la operación, tomada del listado MPLC5434.',
-  INSUMO_PMPD1322_FALTANTE: 'Falta el listado MPLC5434 (PMPD1322) completo de la jornada.',
-  SIN_COINCIDENCIA_MPLC5434: 'El MPLC5434 no trae operaciones de ese BIN que sumen este valor en una misma fecha.',
-  VARIAS_FECHAS: 'Hay más de una fecha posible en el MPLC5434.',
-};
-
-function refePlantillaHtml(f, refe) {
-  if (!f.refeEstado) return esc(refe);
-  const motivo = esc(MOTIVO_REFE[f.refeEstado] || f.refeEstado);
-  if (f.refeEstado === 'CALCULADO') return `<span title="${motivo}">${esc(refe)}</span>`;
-  const c = f.capturaRefe;
-  // Ya guardada: texto fijo como las demás; doble clic para corregirla.
-  if (c) {
-    const quien = `Digitada por ${c.usuario} · ${String(c.fecha || '').slice(0, 16).replace('T', ' ')}. Doble clic para corregirla.`;
-    return `<span title="${esc(quien)}" ondblclick="this.outerHTML=inputRefePlantilla(${Number(f.fila)},'${esc(refe)}')">${esc(refe)}</span>`;
-  }
-  return inputRefePlantilla(f.fila, '', motivo);
-}
-
-function inputRefePlantilla(fila, valor, motivo = '') {
-  return `<input class="capPlantilla" data-celda="${Number(fila)}R" inputmode="numeric" autocomplete="off" maxlength="8"
-    value="${esc(valor)}" placeholder="Por completar" aria-label="REFE de la fila ${Number(fila)}"
-    title="${motivo} Digita la fecha original en DDMMAA (ej. 251126) y guarda." style="width:6.5rem${valor ? '' : ';border-color:#d9822b'}">`;
-}
-
 function construirPlantillaExcel(p, vd) {
   const layout = PLANTILLA_MAESTRA_LAYOUT.filas;
   const { porFila, sinUbicar } = ubicarFilasMotor(p, layout);
   const valores = new Map();
   const f5 = (vd?.liquidacion?.celdas || {}).F5;
-  const filaRechazos = layout.find((x) => x.tipo === 'linea' && x.cuenta === CUENTA_RECHAZOS_PLANTILLA
-    && normConceptoPlantilla(x.concepto) === CONCEPTO_RECHAZOS_PLANTILLA)?.fila;
-  const deCai160 = [...porFila.values()].filter((m) => m.fuente === 'CAI160');
-  const cai160Leida = deCai160.length > 0 && deCai160.every((m) => m.estado !== 'CARTA_REPROCESAR_CAI160_ENVIADO');
   const filas = [];
   for (const x of layout) {
     const fila = { ...x };
@@ -2188,33 +1805,14 @@ function construirPlantillaExcel(p, vd) {
       const m = porFila.get(x.fila);
       if (m) {
         Object.assign(fila, { debito: m.debito, credito: m.credito, fuente: m.fuente, estado: m.estado, formula: m.formula_excel, notaMotor: m.nota });
-        if (m.refe_estado) {
-          const capR = m.refe == null ? capturasPlantilla.get(`${x.fila}R`) : null;
-          Object.assign(fila, { refe: capR ? String(Number(capR.valor)) : m.refe, refeEstado: m.refe_estado, capturaRefe: capR });
-        }
       } else if (x.fila === 5 && f5) {
         Object.assign(fila, { debito: f5.valor, credito: null, fuente: 'VISA', estado: f5.estado, formula: f5.formula });
-      }
-      if (x.fila === filaRechazos && p.rechazos_g65 && !m) fila.g65 = p.rechazos_g65;
-      if (fila.fuente == null && esFilaCapturable(x.fila)) {
-        // Sin fuente automática y dentro de "CUADRE CANJE ENVIADO" (filas 4-29):
-        // se digita en pantalla (débito y/o crédito). Fuera de ese bloque no.
-        const capD = capturasPlantilla.get(`${x.fila}D`);
-        const capC = capturasPlantilla.get(`${x.fila}C`);
-        // Si ya había algo digitado se sigue mostrando, para poder borrarlo.
-        fila.sinDevolucion = cai160Leida && x.cuenta === CUENTA_DEVOLUCION_VENTAS && !capD && !capC;
-        fila.capturable = !fila.sinDevolucion;
-        if (capD || capC) {
-          Object.assign(fila, { debito: capD?.valor ?? null, credito: capC?.valor ?? null, fuente: 'MANUAL',
-            estado: 'CAPTURA_MANUAL', captura: { D: capD, C: capC } });
-          delete fila.g65;
-        }
       }
       valores.set(x.fila, { F: Number(fila.debito || 0), G: Number(fila.credito || 0) });
     } else if (x.tipo === 'subtotal' || x.tipo === 'total') {
       fila.debito = evaluarFormulaPlantilla(x.fF, valores);
       fila.credito = evaluarFormulaPlantilla(x.fG, valores);
-      valores.set(x.clave || x.fila, { F: fila.debito, G: fila.credito });
+      valores.set(x.fila, { F: fila.debito, G: fila.credito });
     } else if (x.tipo === 'diferencia') {
       fila.diferencia = evaluarFormulaPlantilla(x.fG, valores);
     }
@@ -2223,731 +1821,105 @@ function construirPlantillaExcel(p, vd) {
   return { filas, sinUbicar };
 }
 
-// Columnas: Fila | CUENTA | CONCEPTO | NIT | REFE | DEBITO | CREDITO |
-// carga masiva H I J K L M N P Q R (clase "cm", se pueden ocultar) | Fuente | Estado.
-const COLS_PLANTILLA = 19;
-const celdasVaciasCM = '<td class="cm"></td>'.repeat(10);
-
-function filaPlantillaExcelHtml(f, ctx) {
-  if (f.tipo === 'titulo') {
-    return `<tr><td colspan="${COLS_PLANTILLA}" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
-  }
-  // La fecha contable ya se ve encima de la tabla.
-  if (f.tipo === 'fecha') return '';
-  if (f.tipo === 'encabezado') {
-    // Secciones con un solo bloque: basta el título plegable del bloque.
-    if (f.concepto === 'CUADRE CANJE ENVIADO' || f.concepto === 'CUADRE CANJE DEPOSITOS') return '';
-    return `<tr><td colspan="${COLS_PLANTILLA}" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
-  }
-  if (f.tipo === 'vacia') {
-    return `<tr><td class="num">${f.fila}</td><td colspan="${COLS_PLANTILLA - 1}">&nbsp;</td></tr>`;
+function filaPlantillaExcelHtml(f, p) {
+  if (f.tipo === 'titulo' || f.tipo === 'seccion') {
+    return `<tr><td colspan="8" style="background:#eef6fa"><b>${esc(f.concepto)}</b></td></tr>`;
   }
   if (f.tipo === 'diferencia') {
     const ok = Math.abs(f.diferencia || 0) < 1;
-    return `<tr data-sub="DIF"><td class="num">${f.fila}</td><td></td><td><b>DIFERENCIA</b> <small class="muted">(F201 − G201)</small></td><td></td><td></td><td></td>
-      <td class="num" data-v="DIF"><b>${money(f.diferencia)}</b></td>${celdasVaciasCM}<td></td><td data-v="TAG"><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span></td></tr>`;
+    return `<tr><td class="num">${f.fila}</td><td></td><td><b>DIFERENCIA</b> <small class="muted">(F211 − G211)</small></td><td></td><td></td>
+      <td class="num"><b>${money(f.diferencia)}</b></td><td></td><td><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? 'Cuadra' : 'No cuadra'}</span></td></tr>`;
   }
   if (f.tipo === 'subtotal' || f.tipo === 'total') {
+    const [cod, etiqueta] = CONTROL_SUBTOTAL_PLANTILLA[f.fila] || [];
+    const c = cod ? (p.controles || {})[cod] : null;
+    const control = c
+      ? `<tr><td></td><td></td><td><i>${esc(etiqueta)}</i></td><td></td><td class="num" colspan="2"><i>${money(c.valor)}</i></td><td></td><td>${c.estado ? tagPlantilla(c.estado, c.formula_excel) : ''}</td></tr>`
+      : '';
     const estilo = f.tipo === 'total' ? ' style="background:#f5f9ff"' : '';
-    return `<tr${estilo} data-sub="${esc(f.clave || `F${f.fila}`)}"><td class="num"><b>${f.fila ?? ''}</b></td><td></td><td><b>${esc(f.concepto)}</b> <small class="muted" title="${esc(f.fF || '')}">${esc(f.detalle || f.fF || '')}</small></td><td></td><td></td>
-      <td class="num" data-v="D"><b>${money(f.debito)}</b></td><td class="num" data-v="C"><b>${money(f.credito)}</b></td>${celdasVaciasCM}<td></td><td></td></tr>`;
+    return `<tr${estilo}><td class="num"><b>${f.fila}</b></td><td></td><td><b>${esc(f.concepto)}</b> <small class="muted" title="Fórmula del Excel">${esc(f.fF || '')}</small></td><td></td>
+      <td class="num"><b>${money(f.debito)}</b></td><td class="num"><b>${money(f.credito)}</b></td><td></td><td></td></tr>${control}`;
   }
   const conValor = f.fuente != null;
-  const cm = cargaMasivaPlantilla(f, ctx.fechaRefe);
-  if (f.capturable) {
-    const quien = ['D', 'C'].map((l) => f.captura?.[l]).filter(Boolean)
-      .map((c) => `${c.usuario} · ${String(c.fecha || '').slice(0, 16).replace('T', ' ')}`).join(' / ');
-    const inp = (lado, valor) => `<input class="capPlantilla" data-celda="${f.fila}${lado}" inputmode="decimal" autocomplete="off"
-      value="${valor != null ? esc(Number(valor).toLocaleString('es-CO', { maximumFractionDigits: 4 })) : ''}" placeholder="—" title="Digita el valor (ej. 47.049.982.797)" style="width:9.5rem;text-align:right">`;
-    const estadoCap = f.captura
-      ? `<span class="tag warn" title="${esc(`Digitado por ${quien}`)}">Digitado</span>`
-      : `<span class="tag info" title="El sistema no tiene la fuente: digita el valor y guarda.">Por digitar</span>`;
-    const cuentaCap = f.cuenta
-      ? `<a href="#" onclick="abrirDetallePlantilla(${Number(f.fila)});return false;" title="Ver detalle de la cuenta">${esc(f.cuenta)}</a>` : '';
-    return `<tr><td class="num">${f.fila}</td><td>${cuentaCap}</td>
-    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td><td>${esc(cm.refe)}</td>
-    <td class="num">${inp('D', f.debito)}</td><td class="num">${inp('C', f.credito)}</td>
-    <td class="cm">${esc(cm.H)}</td><td class="cm">${esc(cm.I)}</td><td class="cm">${esc(cm.J)}</td><td class="cm">${esc(cm.K)}</td><td class="cm">${esc(cm.L)}</td>
-    <td class="cm num">${cm.M == null ? '—' : money(cm.M)}</td><td class="cm">${esc(cm.N)}</td><td class="cm">${cm.P}</td><td class="cm">${esc(cm.Q)}</td><td class="cm">${cm.R}</td>
-    <td>${f.captura ? 'Manual' : ''}</td><td>${estadoCap}</td></tr>`;
-  }
-  const estado = f.g65
-    ? tagG65(f.g65)
-    : conValor
-      ? (f.fuente === 'VISA' ? tagVisa(f.estado) : tagPlantilla(f.estado, f.notaMotor ? `${f.notaMotor} · ${f.formula || ''}` : f.formula))
-      : f.sinDevolucion ? TAG_SIN_DEVOLUCION : `<span class="tag info" title="La analista la diligencia en el Excel; el sistema todavía no tiene la fuente.">Sin fuente automática</span>`;
-  const cuenta = f.cuenta
-    ? `<a href="#" onclick="abrirDetallePlantilla(${Number(f.fila)});return false;" title="Ver detalle de la cuenta">${esc(f.cuenta)}</a>`
-    : '';
-  // Rechazos PMPD1322: el candidato se ve en cursiva y no suma en los totales (regla sin homologar).
-  const credito = f.g65?.valor != null
-    ? `<i title="Candidato desde MPLS5434: no suma en los totales">${money(f.g65.valor)}</i>`
-    : (conValor ? money(f.credito) : '—');
-  return `<tr${conValor || f.g65?.valor != null ? '' : ' class="muted"'}><td class="num">${f.fila}</td><td>${cuenta}</td>
-    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td><td>${refePlantillaHtml(f, cm.refe)}</td>
-    <td class="num">${conValor ? money(f.debito) : '—'}</td><td class="num">${credito}</td>
-    <td class="cm">${esc(cm.H)}</td><td class="cm">${esc(cm.I)}</td><td class="cm">${esc(cm.J)}</td><td class="cm">${esc(cm.K)}</td><td class="cm">${esc(cm.L)}</td>
-    <td class="cm num">${cm.M == null ? '—' : money(cm.M)}</td><td class="cm">${esc(cm.N)}</td><td class="cm">${cm.P}</td><td class="cm">${esc(cm.Q)}</td><td class="cm">${cm.R}</td>
-    <td>${esc(f.g65 ? 'MPLS5434' : (f.fuente || ''))}</td><td>${estado}</td></tr>`;
+  const estado = conValor
+    ? (f.fuente === 'VISA' ? tagVisa(f.estado) : tagPlantilla(f.estado, f.notaMotor ? `${f.notaMotor} · ${f.formula || ''}` : f.formula))
+    : `<span class="tag info" title="La analista la diligencia en el Excel; el sistema todavía no tiene la fuente.">Sin fuente automática</span>`;
+  return `<tr${conValor ? '' : ' class="muted"'}><td class="num">${f.fila}</td><td>${esc(f.cuenta || '')}</td>
+    <td${f.nota ? ` title="${esc(f.nota)}"` : ''}>${esc(f.concepto)}${f.nota ? ' <small class="muted">ⓘ</small>' : ''}</td><td>${esc(f.nit || '')}</td>
+    <td class="num">${conValor ? money(f.debito) : '—'}</td><td class="num">${conValor ? money(f.credito) : '—'}</td><td>${esc(f.fuente || '')}</td><td>${estado}</td></tr>`;
 }
 
-// ---- Rechazos y controles de los listados Host batch (ver app.core.rechazos_batch) ----
-const ESTADO_G65_LABEL = {
-  CANDIDATO_PENDIENTE_HOMOLOGACION: 'Candidato rechazos · no suma',
-  INSUMO_PMPD1322_FALTANTE: 'Falta PMPD1322',
-  INSUMO_PMPD1322_CARGA_INCOMPLETA: 'PMPD1322 carga incompleta',
-  CODIGOS_SIN_REGLA: 'Códigos sin regla',
-  INCIDENCIA_SIN_IMPORTE: 'Incidencia sin importe',
-  SIN_INCIDENCIAS: 'Sin incidencias',
-};
-const ESTADO_RECHAZO_LABEL = {
-  CONCILIADO: 'Conciliado',
-  CONCILIO_CON_DIFERENCIA: 'Concilió con diferencia (rechazos)',
-  NO_CONCILIA: 'No concilia',
-  INSUMO_FALTANTE: 'Falta fuente Host',
-  DATO_INCOMPLETO: 'Dato incompleto',
-};
-
-function tagG65(g) {
-  const tipo = g.estado === 'CANDIDATO_PENDIENTE_HOMOLOGACION' ? 'info' : 'warn';
-  return `<span class="tag ${tipo}" title="${esc(`${g.regla} · pendiente de homologación por Operaciones`)}">${esc(ESTADO_G65_LABEL[g.estado] || g.estado)}</span>`;
-}
-
-function tagRechazo(estado) {
-  const tipo = estado === 'CONCILIADO' || estado === 'CONCILIO_CON_DIFERENCIA' ? 'ok' : estado === 'NO_CONCILIA' ? 'warn' : 'info';
-  return `<span class="tag ${tipo}">${esc(ESTADO_RECHAZO_LABEL[estado] || estado || '—')}</span>`;
-}
-
-// Detalle de la cuenta 196095001830: incidencias MPLS5434 por código y cruce con cada fuente Host.
-function seccionRechazosG65(g) {
-  const codigos = (g.por_codigo || []).map((c) => `<tr><td>${esc(c.codigo)}</td><td>${esc(c.efecto === 'SUMA' ? 'Suma' : c.efecto === 'RESTA' ? 'Resta' : 'Sin regla')}</td>
-    <td class="num">${Number(c.cantidad)}</td><td class="num">${money(c.importe)}</td></tr>`).join('');
-  const host = (g.host || []).map((h) => `<tr><td>${esc(h.fuente)}</td><td class="num">${h.neto_host == null ? '—' : money(h.neto_host)}</td>
-    <td class="num">${h.movimientos ?? '—'}</td><td class="num">${h.diferencia == null ? '—' : money(h.diferencia)}</td><td>${tagRechazo(h.estado)}</td></tr>`).join('');
+function liquidacionVisaHtml(vd) {
+  if (!vd) return '<div class="card section"><h3>Liquidación VISA</h3><p class="muted">Sin datos VISA para esta jornada.</p></div>';
+  const liq = vd.liquidacion || {};
+  const celdas = Object.entries(liq.celdas || {}).map(([celda, c]) => `<tr>
+      <td>${esc(celda)}</td><td>${esc(c.etiqueta || '')}${c.plantilla ? `<br><small class="muted">Plantilla: ${esc(c.plantilla)}</small>` : ''}</td>
+      <td><code>${esc(c.formula || '')}</code></td>
+      <td class="num">${c.valor != null ? numVisa(c.valor, celda === 'M169' ? 4 : 2) : '—'}${c.unidad ? ` <small class="muted">${esc(c.unidad)}</small>` : ''}</td>
+      <td>${tagVisa(c.estado)}</td></tr>`).join('');
+  const asiento = (liq.asiento || []).map((a) => `<tr><td class="num">${a.fila}</td><td>${esc(a.celda)}</td><td>${esc(a.cuenta || '—')}</td>
+      <td>${esc(a.naturaleza_plantilla || '')}</td><td class="num">${money(a.valor)}</td><td>${esc(a.naturaleza || '—')}</td></tr>`).join('');
+  const val = liq.validacion_canje_internacional || {};
   return `<div class="card section">
-      <h3>Rechazos MPLS5434 · celda G65</h3>
-      <p class="friendlyNote">Neto de las incidencias del listado MPLS5434 (PMPD1322): el código 05 suma y los códigos 06 y 25 restan. Es un <b>candidato</b>: la regla está pendiente de homologación por Operaciones, por eso no suma en F57 ni en el subtotal. Estado ${tagG65(g)}${g.valor != null ? ` · Valor <b>${money(g.valor)}</b>` : ''}${g.id_archivo ? ` · Archivo ${Number(g.id_archivo)}` : ''}.</p>
-      ${codigos ? `<div class="tableScroll"><table class="reconTable"><thead><tr><th>Código</th><th>Efecto</th><th>Incidencias</th><th>Importe</th></tr></thead><tbody>${codigos}</tbody></table></div>` : ''}
-      ${host ? `<p class="muted">Cruce con el Host de la cuenta, por fuente: Conciliado si Host = franquicia (0), Concilió con diferencia si Host − franquicia = rechazos; si no, No concilia.</p>
-      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fuente Host</th><th>Neto Host</th><th>Movimientos</th><th>Host − rechazos</th><th>Estado</th></tr></thead><tbody>${host}</tbody></table></div>` : ''}
+      <h3>Liquidación VISA (fila 5 y filas 161-181)</h3>
+      <p class="friendlyNote">Validación canje internacional ${esc(val.formula || 'L163')}: <b>${money(val.valor)}</b> ${tagVisa(val.estado)}. Las celdas de captura manual (TRM, correo, pdf…) se confirman en "TRM de la jornada".</p>
+      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Celda</th><th>Concepto</th><th>Fórmula</th><th>Valor</th><th>Estado</th></tr></thead><tbody>${celdas}</tbody></table></div>
+      <h3 class="section">Asiento (columna M)</h3>
+      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fila</th><th>Celda</th><th>Cuenta</th><th>Naturaleza plantilla</th><th>Valor (COP)</th><th>Naturaleza</th></tr></thead><tbody>${asiento}</tbody></table></div>
     </div>`;
 }
 
-// Cobertura de carga de los tres cierres (Credibanco, Redeban, VISA): un archivo
-// con filas guardadas distintas de TOTAL_REGISTROS no se usa en ningún cálculo.
-function avisoCoberturaHtml() {
-  const fuentes = [
-    ['Credibanco', ultimoCierreCredibanco?.plantilla_maestra?.cobertura],
-    ['Redeban', ultimoCierreRedeban?.cobertura],
-    ['Visa', ultimaConciliacionVisa?.cobertura],
-  ];
-  const vistos = new Map();
-  for (const [franquicia, cob] of fuentes) {
-    for (const a of (cob?.archivos || []).filter((x) => !x.completa)) {
-      const previo = vistos.get(a.id_archivo);
-      if (previo) previo.franquicias.add(franquicia);
-      else vistos.set(a.id_archivo, { ...a, franquicias: new Set([franquicia]) });
-    }
-  }
-  if (!vistos.size) return '';
-  const det = [...vistos.values()].map((a) => `<li><b>${esc(a.insumo)}</b> · archivo ${Number(a.id_archivo)}: ${a.persistidos ?? '—'} filas guardadas de ${a.declarados ?? '—'} registros leídos <small class="muted">(${esc([...a.franquicias].join(', '))})</small></li>`).join('');
-  return `<div class="alert section"><b>Carga incompleta: estos archivos no se usan en la conciliación hasta reprocesarlos.</b>
-    <ul style="margin:6px 0 0 18px">${det}</ul>
-    <small class="muted">Un total parcial se vería igual que uno completo, por eso el sistema no lo muestra.</small></div>`;
-}
-
-// Alertas que Operaciones anota en "Cuadre credibanco 131126.xlsx".
-function alertasPlantillaHtml(filas) {
-  const alertas = [];
-  for (const f of filas.filter((x) => x.tipo === 'linea' && x.fuente != null)) {
-    const neto = Number(f.debito || 0) - Number(f.credito || 0);
-    const c = normConceptoPlantilla(f.concepto);
-    if (c === '017-TP 12 DEVO AVANCE' && neto > 0) {
-      alertas.push(`Fila ${f.fila} · TP 12 devolución avance es positivo (${money(neto)}): alertar, cuenta 419595025.`);
-    }
-    if (c === '017-SOLICITUD COPIAS' && neto !== 0) {
-      alertas.push(`Fila ${f.fila} · Solicitud copias tiene valor (${money(neto)}): enviar correo informativo.`);
-    }
-  }
-  if (!alertas.length) return '';
-  return `<div class="card section" style="border-left:4px solid #d9822b"><b>Alertas de la plantilla</b><ul>${alertas.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>`;
-}
-
-function avisosPlantillaHtml(p) {
-  const avisos = [];
-  const c = p.control_pmrd8000;
-  if (c && c.secciones?.length) {
-    const filas = c.secciones.map((s) => `<tr><td>${esc(s.seccion)}</td><td class="num">${s.registros ?? '—'}</td><td class="num">${money(s.valor_total)}</td>
-      <td class="num">${money(s.valor_descuento)}</td><td class="num">${money(s.valor_intercambio)}</td><td class="num">${money(s.total_menos_descuento_menos_intercambio)}</td>
-      <td><span class="tag ${s.estado === 'CUADRA' ? 'ok' : 'warn'}">${esc(s.estado === 'CUADRA' ? 'Cuadra' : s.estado)}</span></td></tr>`).join('');
-    avisos.push(`<details class="section"><summary style="cursor:pointer">Control PMRD8000 — MRLS7801: <span class="tag ${c.estado === 'CUADRA' ? 'ok' : 'warn'}">${esc(c.estado === 'CUADRA' ? 'Cuadra' : 'Descuadre')}</span>
-      <small class="muted">por sección, Total − Descuento − Intercambio = 0 y conceptos = TOTAL</small></summary>
-      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Sección</th><th>Registros</th><th>Total</th><th>Descuento</th><th>Intercambio</th><th>Total − Desc. − Interc.</th><th>Estado</th></tr></thead><tbody>${filas}</tbody></table></div></details>`);
-  }
-  return avisos.join('');
-}
-
-// Columnas de carga masiva (H-N, P-R): visibles por defecto, como en la hoja.
-let plantillaVerCargaMasiva = true;
-let contPaginaPlantilla = null;
-
-// Bloques de canje colapsables (como los grupos del Excel 131126): cada subtotal
-// de bloque con rango SUM(Fa:Fb) agrupa las filas a..b. El título plegable va
-// arriba con el nombre del canje y el total queda al final, siempre visible. Colapsados por defecto;
-// se guarda cuáles abrió el usuario mientras no recargue la página.
-const bloquesPlantillaAbiertos = new Set();
-
-function asignarBloquesPlantilla(filas) {
-  for (const s of filas) {
-    if (s.tipo !== 'subtotal' || !s.bloque) continue;
-    const m = /^=SUM\(F(\d+):F(\d+)\)$/.exec(s.fF || '');
-    if (!m) continue;
-    const clave = s.clave || `F${s.fila}`;
-    // "desde": canje enviado incluye las filas 4 y 5 (compensación BBVA y VISA), que no
-    // entran en su total: quedan fijas bajo el título aunque el bloque esté colapsado.
-    const [a, b] = [s.desde || Number(m[1]), Number(m[2])];
-    const hijas = filas.filter((f) => (f.tipo === 'linea' || f.tipo === 'vacia') && f.fila >= a && f.fila <= b);
-    hijas.filter((f) => f.fila >= Number(m[1])).forEach((f) => { f.bloqueDe = clave; });
-    const lineas = hijas.filter((f) => f.tipo === 'linea');
-    if (hijas[0]) {
-      hijas[0].tituloBloque = { clave, concepto: s.grupo || s.concepto.replace(/^(TOTAL|CUADRE) /, ''), desde: a, hasta: b, lineas: lineas.length,
-        porDigitar: lineas.filter((f) => f.capturable && f.fuente !== 'MANUAL').length };
-    }
-  }
-}
-
-// Validaciones de la hoja que van debajo del total de su bloque (las calcula el
-// backend solo con las fuentes automáticas; no suman en los totales).
-const VALIDACION_BLOQUE_PLANTILLA = {
-  TOT_MANUAL: { codigo: 'J40_VALIDACION_CANJE_ENVIADO', texto: 'J40 · Validación canje enviado (debe dar 0)', cero: true },
-  TOT_RECIBIDO: { codigo: 'J90_VALIDACION_CANJE_RECIBIDO_CARTA', texto: 'J90 · Validación canje recibido vs Carta (debe dar 0)', cero: true },
-  TOT_DEPOSITOS: { codigo: 'H103_VALIDACION_DEPOSITOS', texto: 'H103 · Validación depósitos (débito − crédito)' },
-};
-
-function validacionBloqueHtml(f, controles) {
-  const v = f.tipo === 'subtotal' ? VALIDACION_BLOQUE_PLANTILLA[f.clave] : null;
-  const c = v && controles?.[v.codigo];
-  if (!c) return '';
-  const tag = v.cero && c.valor != null
-    ? (Math.abs(Number(c.valor)) < 1 ? '<span class="tag ok">Cuadra</span>' : '<span class="tag warn">No da 0</span>')
-    : tagPlantilla(c.estado, c.formula_excel);
-  return `<tr><td></td><td></td><td title="${esc(c.formula_excel || '')}"><i>${esc(v.texto)}</i></td><td></td><td></td><td></td>
-    <td class="num"><i>${c.valor == null ? '—' : money(c.valor)}</i></td>${celdasVaciasCM}<td></td><td>${tag}</td></tr>`;
-}
-
-function filaPlantillaConBloqueHtml(f, ctx) {
-  let html = filaPlantillaExcelHtml(f, ctx);
-  if (f.tipo === 'linea') {
-    html = html.replace(/^<tr/, `<tr data-cuenta="${esc(f.cuenta || '')}" data-concepto="${esc(normConceptoPlantilla(f.concepto).toLowerCase())}"`);
-  }
-  return html + validacionBloqueHtml(f, ctx.controles);
-}
-
-// Tarjetas de bloque (como la rama feature/concilia-exportacion-unificada): cada
-// bloque con subtotal SUM(Fa:Fb) es una tarjeta numerada y plegable; las filas que
-// no son de un bloque (subtotales agregados, total y diferencia) van en tarjetas de
-// resumen siempre abiertas, y los encabezados de la hoja quedan como títulos.
-const claveBloquePlantilla = (s) => s.clave || `F${s.fila}`;
-const tituloOracion = (s) => { const t = String(s || '').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
-
-// Nombre de cada tarjeta, como lo usa Operaciones (y la rama
-// feature/concilia-exportacion-unificada): el rótulo de la hoja va DEBAJO de sus
-// filas (p. ej. "CUADRE CANJE MANUAL" = SUM(F6:F41)), por eso aquí se nombra el
-// bloque por su contenido y el rótulo de la hoja queda como detalle del total.
-const TITULO_BLOQUE_PLANTILLA = {
-  TOT_MANUAL: 'Cuadre canje enviado',
-  TOT_ELECTRONICO: 'Cuadre canje manual',
-  TOT_RECIBIDO: 'Cuadre canje electrónico',
-  TOT_DEPOSITOS: 'Cuadre canje depósitos',
-  TOT_INT_ENVIADO: 'Cuadre canje internacional enviado',
-  F198: 'Cuadre canje internacional recibido',
-};
-const tituloBloquePlantilla = (t) => TITULO_BLOQUE_PLANTILLA[t.clave] || tituloOracion(t.concepto);
-
-function segmentosPlantilla(filas) {
-  const segs = [];
-  let bloque = null;
-  let resumen = null;
-  const nacional = [];
-  for (const f of filas) {
-    if (f.tituloBloque) {
-      resumen = null;
-      bloque = { tipo: 'bloque', t: f.tituloBloque, filas: [] };
-      segs.push(bloque);
-    }
-    if (bloque) {
-      bloque.filas.push(f);
-      if (f.tipo === 'subtotal' && claveBloquePlantilla(f) === bloque.t.clave) { bloque.subtotal = f; bloque = null; }
-      continue;
-    }
-    if (f.tipo === 'titulo' || f.tipo === 'encabezado' || f.tipo === 'fecha') {
-      resumen = null;
-      segs.push({ tipo: 'encabezado', f });
-      continue;
-    }
-    // Suma nacional (bloques 01 + 02 + 03): en la hoja se rotula "CUADRE CANJE
-    // DEPOSITOS", que es el título del bloque de depósitos; se muestra con los totales.
-    if (f.clave === 'TOT_NACIONAL') { nacional.push(f); continue; }
-    if (!resumen) { resumen = { tipo: 'resumen', filas: [] }; segs.push(resumen); }
-    resumen.filas.push(f);
-  }
-  const totales = segs.filter((x) => x.tipo === 'resumen').at(-1);
-  if (totales) totales.filas.unshift(...nacional);
-  else if (nacional.length) segs.push({ tipo: 'resumen', filas: nacional });
-  return segs;
-}
-
-function estadoBloquePlantilla(seg, controles) {
-  const v = VALIDACION_BLOQUE_PLANTILLA[seg.t.clave];
-  const c = v && controles?.[v.codigo];
-  if (v?.cero && c?.valor != null) {
-    return Math.abs(Number(c.valor)) < 1 ? ['ok', 'Cuadra', c.formula_excel] : ['warn', 'Con diferencia', c.formula_excel];
-  }
-  if (seg.t.porDigitar) return ['warn', `${seg.t.porDigitar} por digitar`, 'Filas sin fuente automática: digita el valor y guarda.'];
-  const lineas = seg.filas.filter((f) => f.tipo === 'linea');
-  if (!lineas.some((f) => f.fuente != null || f.g65?.valor != null)) return ['info', 'Sin fuente automática', ''];
-  return ['info', 'Calculado', 'Valores tomados de las fuentes automáticas de la jornada.'];
-}
-
-function bloqueCardPlantillaHtml(seg, n, ctx, thead) {
-  const t = seg.t;
-  const abierto = bloquesPlantillaAbiertos.has(t.clave);
-  const lineas = seg.filas.filter((f) => f.tipo === 'linea');
-  const cuentas = new Set(lineas.map((f) => f.cuenta).filter(Boolean)).size;
-  const [tipo, texto, ayuda] = estadoBloquePlantilla(seg, ctx.controles);
-  const sub = seg.subtotal;
-  const filas = seg.filas.map((f) => {
-    if (f !== sub) return filaPlantillaConBloqueHtml(f, ctx);
-    // Total del bloque: nombre de la tarjeta; el rótulo y la fórmula de la hoja, de detalle.
-    const pie = { ...f, concepto: `Total · ${tituloBloquePlantilla(t)}`, detalle: `${f.concepto} en la hoja · ${f.detalle || f.fF || ''}` };
-    return filaPlantillaExcelHtml(pie, ctx).replace(/^<tr/, '<tr class="totalBloque"') + validacionBloqueHtml(f, ctx.controles);
-  }).join('');
-  return `<section class="bloqueCard" data-bloque-card="${esc(t.clave)}" data-abierto="${abierto ? '1' : '0'}">
-    <button type="button" class="bloqueHead" data-toggle-bloque="${esc(t.clave)}" aria-expanded="${abierto}"
-      onclick="toggleBloquePlantilla(this.dataset.toggleBloque)" title="Mostrar u ocultar las filas del bloque">
-      <span class="bloqueNum">${String(n).padStart(2, '0')}</span>
-      <span class="bloqueNombre">${esc(tituloBloquePlantilla(t))}<small>Filas ${t.desde}-${t.hasta}</small></span>
-      <span class="bloqueCuentas">${cuentas} ${cuentas === 1 ? 'cuenta' : 'cuentas'} · ${lineas.length} líneas${t.porDigitar && tipo !== 'warn' ? ` · ${t.porDigitar} por digitar` : ''}</span>
-      ${sub ? `<span class="bloqueTotales">Débito <b data-tot="D">${money(sub.debito)}</b> · Crédito <b data-tot="C">${money(sub.credito)}</b></span>` : ''}
-      <span class="bloqueEstado ${tipo}"${ayuda ? ` title="${esc(ayuda)}"` : ''}>${esc(texto)}</span>
-      <span class="bloqueFlecha" aria-hidden="true">›</span>
-    </button>
-    <div class="bloqueCuerpo">
-      <div class="bloqueAcciones"><button type="button" class="btn" onclick="abrirAgenteIntegral('bloque', ${esc(JSON.stringify(t.clave))}, '¿Qué explica el total de este canje?')"
-        title="Abre el agente integral con las partidas de este bloque">✦ Analizar bloque con IA</button></div>
-      <div class="tableScroll"><table class="reconTable plantillaTabla">${thead}<tbody>${filas}</tbody></table></div></div>
-  </section>`;
-}
-
-function resumenCardPlantillaHtml(seg, ctx, thead) {
-  const esTotal = seg.filas.some((f) => f.tipo === 'total');
-  const nombre = esTotal ? 'Total del reporte y diferencia' : tituloOracion(seg.filas[0]?.concepto || 'Resumen');
-  return `<section class="bloqueCard bloqueResumen" data-resumen-card>
-    <div class="bloqueHead"><span class="bloqueNum">Σ</span><span class="bloqueNombre">${esc(nombre)}</span></div>
-    <div class="bloqueCuerpo"><div class="tableScroll"><table class="reconTable plantillaTabla">${thead}<tbody>${seg.filas.map((f) => filaPlantillaConBloqueHtml(f.clave === 'TOT_NACIONAL'
-    ? { ...f, concepto: 'TOTAL CANJE NACIONAL', detalle: `${f.concepto} en la hoja · Cuadre canje enviado + manual + electrónico (bloques 01 a 03)` } : f, ctx)).join('')}</tbody></table></div></div>
-  </section>`;
-}
-
-function bloquesPlantillaHtml(filas, ctx, thead) {
-  let n = 0;
-  return segmentosPlantilla(filas).map((seg) => {
-    if (seg.tipo === 'bloque') { n += 1; return bloqueCardPlantillaHtml(seg, n, ctx, thead); }
-    if (seg.tipo === 'resumen') return resumenCardPlantillaHtml(seg, ctx, thead);
-    // Encabezados de la hoja: los que la tabla ya no muestra se omiten.
-    if (seg.f.tipo === 'fecha' || !filaPlantillaExcelHtml(seg.f, ctx)) return '';
-    const clase = seg.f.tipo === 'titulo' ? 'plantillaTitulo' : 'plantillaSeccion';
-    return `<div class="${clase}">${esc(seg.f.concepto)}</div>`;
-  }).join('');
-}
-
-function toggleBloquePlantilla(clave, abrir) {
-  const abierto = abrir ?? !bloquesPlantillaAbiertos.has(clave);
-  if (abierto) bloquesPlantillaAbiertos.add(clave); else bloquesPlantillaAbiertos.delete(clave);
-  document.querySelectorAll('#tablaPlantillaMaestra [data-bloque-card]').forEach((s) => {
-    if (s.dataset.bloqueCard !== clave) return;
-    s.dataset.abierto = abierto ? '1' : '0';
-    s.querySelector('[data-toggle-bloque]')?.setAttribute('aria-expanded', String(abierto));
-  });
-}
-
-function toggleTodosBloquesPlantilla(abrir) {
-  document.querySelectorAll('#tablaPlantillaMaestra button[data-toggle-bloque]')
-    .forEach((b) => toggleBloquePlantilla(b.dataset.toggleBloque, abrir));
-}
-
-// Buscador por cuenta o concepto: muestra solo las líneas que coinciden, aunque su
-// bloque esté colapsado. Solo oculta filas: los totales y lo digitado no cambian.
-let filtroCuentaPlantilla = '';
-let filtroBloquePlantilla = '';
-
-function filtrarPlantillaPorCuenta(texto) {
-  filtroCuentaPlantilla = String(texto || '');
-  const tabla = el('tablaPlantillaMaestra');
-  if (!tabla) return;
-  const activo = filtroCuentaPlantilla.trim() !== '';
-  const texto2 = normConceptoPlantilla(filtroCuentaPlantilla).toLowerCase();
-  const digitos = filtroCuentaPlantilla.replace(/[\s.\-]/g, ''); // cuenta pegada con espacios o puntos
-  const esCuenta = /^\d+$/.test(digitos);
-  let n = 0;
-  tabla.querySelectorAll('tbody tr').forEach((tr) => {
-    const coincide = activo && ((esCuenta && (tr.dataset.cuenta || '').includes(digitos))
-      || (tr.dataset.concepto || '').includes(texto2));
-    tr.toggleAttribute('data-coincide', coincide);
-    if (coincide) n += 1;
-  });
-  tabla.querySelectorAll('.bloqueCard').forEach((s) => {
-    s.toggleAttribute('data-sin-coincidencia', activo && !s.querySelector('tbody tr[data-coincide]'));
-  });
-  tabla.toggleAttribute('data-filtrando', activo);
-  const info = el('plantillaCuentaInfo');
-  if (info) info.textContent = !activo ? '' : n ? `${n} ${n === 1 ? 'fila' : 'filas'}` : 'Ninguna fila coincide.';
-}
-
-function filtrarPlantillaPorBloque(clave) {
-  filtroBloquePlantilla = String(clave || '');
-  const tabla = el('tablaPlantillaMaestra');
-  if (!tabla) return;
-  tabla.toggleAttribute('data-un-bloque', filtroBloquePlantilla !== '');
-  tabla.querySelectorAll('.bloqueCard').forEach((s) => {
-    s.toggleAttribute('data-elegido', s.dataset.bloqueCard === filtroBloquePlantilla);
-  });
-  if (filtroBloquePlantilla) toggleBloquePlantilla(filtroBloquePlantilla, true);
-}
-
-function limpiarFiltroCuentaPlantilla() {
-  const inp = el('plantillaCuentaQ');
-  if (inp) { inp.value = ''; inp.focus(); }
-  const sel = el('plantillaBloqueSel');
-  if (sel) sel.value = '';
-  filtrarPlantillaPorCuenta('');
-  filtrarPlantillaPorBloque('');
-}
-
-// Boton "Exportar a Excel" de la Plantilla Maestra: Soportes Carga Masiva de la
-// jornada (GET .../soportes-carga-masiva.xlsx), hojas VISA, PMD y ESTRUCTURA en
-// el formato de Docs/SOPORTES_CARGA_MASIVA_20261130.xlsx, sin formulas.
-async function exportarConciliacionExcel() {
-  const boton = el('exportarConciliacionExcel');
-  const id = Number(idJornadaConciliacion);
-  const fecha = fechaConciliacion;
-  if (!Number.isSafeInteger(id) || id <= 0 || !fecha) {
-    alert('Seleccione una fecha contable con jornada antes de exportar.');
-    return;
-  }
-  const texto = boton ? boton.textContent : '';
-  if (boton) { boton.disabled = true; boton.textContent = 'Exportando…'; }
-  try {
-    const r = await apiFetch(`${API}/jornadas/${encodeURIComponent(id)}/soportes-carga-masiva.xlsx`, { cache: 'no-store' });
-    if (!r.ok) throw new Error(`No fue posible generar los soportes de la jornada ${id} (HTTP ${r.status}).`);
-    if (!(r.headers.get('Content-Type') || '').includes('spreadsheetml.sheet')) throw new Error('El servidor no devolvió un Excel.');
-    if (id !== Number(idJornadaConciliacion)) throw new Error('La jornada cambió durante la descarga; vuelva a exportar.');
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `SOPORTES_CARGA_MASIVA_${String(fecha).replaceAll('-', '')}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (e) {
-    alert(e.message || String(e));
-  } finally {
-    const b = el('exportarConciliacionExcel');
-    if (b) { b.disabled = false; b.textContent = texto || 'Exportar a Excel'; }
-  }
-}
-
-function togglePlantillaCargaMasiva() {
-  plantillaVerCargaMasiva = !plantillaVerCargaMasiva;
-  renderPaginaPlantillaMaestra(contPaginaPlantilla);
-}
-
-// Vista principal de "Resultados de conciliación" (ver renderTablaResultado).
-function renderPaginaPlantillaMaestra(cont) {
+function renderPaginaPlantillaMaestra() {
+  const cont = el('plantillaMaestraContent');
   if (!cont) return;
-  contPaginaPlantilla = cont;
   const d = ultimoCierreCredibanco;
   const p = d?.plantilla_maestra;
   if (!p) {
     cont.innerHTML = '<div class="emptyDetail">No hay Plantilla Maestra calculada para esta jornada (falta el diagnóstico Credibanco).</div>';
     return;
   }
-  const { filas } = construirPlantillaExcel(p, ultimaConciliacionVisa);
-  filasPlantillaActual = filas;
-  asignarBloquesPlantilla(filas);
-  const ctx = { fechaRefe: fechaRefePlantilla(d.fecha_contable || fechaConciliacion), controles: p.controles };
+  const { filas, sinUbicar } = construirPlantillaExcel(p, ultimaConciliacionVisa);
   const total = filas.find((f) => f.tipo === 'total') || {};
   const dif = filas.find((f) => f.tipo === 'diferencia') || {};
   const lineas = filas.filter((f) => f.tipo === 'linea');
-  const conValor = lineas.filter((f) => f.fuente != null && f.fuente !== 'MANUAL').length;
-  const digitadas = lineas.filter((f) => f.fuente === 'MANUAL').length;
-  const porDigitar = lineas.filter((f) => f.capturable && f.fuente !== 'MANUAL').length;
-  const cm = plantillaVerCargaMasiva;
-  const thCM = ['Centro (H)', 'Cuenta (I)', 'Moneda (J)', 'Cta. banco (K)', 'Referencia (L)', 'Valor (M)', 'Descripción (N)', 'P', 'Q', 'R']
-    .map((t) => `<th class="cm">${t}</th>`).join('');
-  const thead = `<thead><tr>
-      <th>Fila</th><th>Cuenta (B)</th><th>Concepto (C)</th><th>NIT (D)</th><th>REFE (E)</th><th>Débito (F)</th><th>Crédito (G)</th>${thCM}<th>Fuente</th><th>Estado</th>
-    </tr></thead>`;
-  const opcionesBloque = filas.filter((f) => f.tituloBloque)
-    .map((f, i) => `<option value="${esc(f.tituloBloque.clave)}">${String(i + 1).padStart(2, '0')} · ${esc(tituloBloquePlantilla(f.tituloBloque))}</option>`).join('');
-  const cuentasUnicas = new Set(lineas.map((f) => f.cuenta).filter(Boolean)).size;
-  cont.innerHTML = `
-    <p class="vistaResumen">Vista Visa: Plantilla Maestra · Jornada ${Number(d.id_jornada)} · ${esc(d.fecha_contable || fechaConciliacion || '—')} · ${cuentasUnicas} cuentas únicas · ${lineas.length} líneas de plantilla · Formato: ${esc(PLANTILLA_MAESTRA_LAYOUT.fuente)}</p>
-    <div class="flow summaryFlow flow5">
-      <div class="fc"><small>TOTAL DÉBITO (F201)</small><b id="pmTotalDebito">${money(total.debito)}</b></div>
-      <div class="fc"><small>TOTAL CRÉDITO (G201)</small><b id="pmTotalCredito">${money(total.credito)}</b></div>
-      <div class="fc"><small>DIFERENCIA (F202)</small><b id="pmDiferencia">${money(dif.diferencia)}</b></div>
-      <div class="fc"><small>LÍNEAS CON VALOR AUTOMÁTICO</small><b>${conValor} de ${lineas.length}</b></div>
-      <div class="fc"><small>DIGITADAS / POR DIGITAR</small><b>${digitadas} / ${porDigitar}</b></div>
-    </div>
-    <details class="notaPlantilla"><summary>Cómo se arma la Plantilla Maestra</summary><p class="friendlyNote">Misma hoja VISA que se sube por carga masiva: filas 4 a 197 en el mismo orden, con CUENTA, CONCEPTO, NIT, REFE (fecha de la jornada en DDMMAA), DEBITO y CREDITO, y las columnas de carga masiva H-N y P-R con las fórmulas de la hoja (Valor M = Débito − Crédito). Los valores que el sistema ya calcula (Carta de Compensación, TOTALES CAET/CANT, td cuadre DEPO + HA22 y la compensación VISA) se ubican por cuenta y concepto; en los bloques Cuadre canje enviado (filas 4 a 29) y Cuadre canje manual (filas 42 a 54), las filas sin fuente automática (por ejemplo la fila 4, que sale de la consulta 3270 HA26) se <b>digitan</b> en las casillas de Débito y Crédito: los totales se recalculan al escribir y el valor se guarda solo al salir de la casilla; mientras estén vacías cuentan como 0 en los totales. En la hoja las filas 198, 199 y 201 son valores pegados; aquí se recalculan con la fórmula que se ve al lado. Pasa el cursor sobre ⓘ para ver de dónde sale cada fila.</p></details>
-    ${alertasPlantillaHtml(filas)}
-    ${avisosPlantillaHtml(p)}
-    <div class="filtrosPlantilla">
-      <label class="campoFiltro"><span>Buscar cuenta / concepto</span>
-        <input type="text" id="plantillaCuentaQ" class="search" autocomplete="off" placeholder="Ej. 299095302"
-          value="${esc(filtroCuentaPlantilla)}" oninput="filtrarPlantillaPorCuenta(this.value)"></label>
-      <label class="campoFiltro"><span>Bloque de plantilla</span>
-        <select id="plantillaBloqueSel" class="select" onchange="filtrarPlantillaPorBloque(this.value)">
-          <option value="">Todos los bloques</option>${opcionesBloque}
-        </select></label>
-      <button type="button" class="btn" id="plantillaCuentaLimpiar" onclick="limpiarFiltroCuentaPlantilla()">Limpiar filtros</button>
-      <button type="button" class="btn" id="exportarConciliacionExcel" onclick="exportarConciliacionExcel()"
-        title="Soportes Carga Masiva de la jornada (hojas VISA, PMD y ESTRUCTURA), en el formato de SOPORTES_CARGA_MASIVA">Exportar a Excel</button>
-      <small class="muted" id="plantillaCuentaInfo" role="status" aria-live="polite"></small>
-    </div>
-    <div class="accionesPlantilla">
-      <label class="checkCM"><input type="checkbox" ${cm ? 'checked' : ''} onchange="togglePlantillaCargaMasiva()"> Mostrar columnas de carga masiva (H-N, P-R)</label>
-      <small class="muted" id="capturaPlantillaMensaje">Los valores digitados recalculan los totales al escribir y se guardan solos al salir de la casilla.</small>
-      <button type="button" class="btn" onclick="toggleTodosBloquesPlantilla(true)">Expandir bloques</button>
-      <button type="button" class="btn" onclick="toggleTodosBloquesPlantilla(false)">Colapsar bloques</button>
-    </div>
-    ${cm ? '' : '<style>#tablaPlantillaMaestra .cm{display:none}</style>'}
-    ${typeof integralPanelHtml === 'function' ? integralPanelHtml('plantilla') : ''}
-    <div id="tablaPlantillaMaestra" class="bloquesPlantilla">${bloquesPlantillaHtml(filas, ctx, thead)}</div>
-    <p class="filterHint">—: sin fuente automática para la fila. Las tarjetas Σ muestran subtotales agregados, el total (F201) y la diferencia (F202); el total de cada bloque va al final de su tarjeta.</p>`;
-  if (filtroBloquePlantilla && filas.some((f) => f.tituloBloque?.clave === filtroBloquePlantilla)) {
-    el('plantillaBloqueSel').value = filtroBloquePlantilla;
-    filtrarPlantillaPorBloque(filtroBloquePlantilla);
-  } else {
-    filtroBloquePlantilla = '';
-  }
-  filtrarPlantillaPorCuenta(filtroCuentaPlantilla);
-}
-
-// ---- Vista "Mastercard · Formato PMD" ----
-// Replica la hoja REDEBAN MASTER de "Soportes Carga Masiva": cada código de
-// operación PMD se asigna a una cuenta contable; Débito = VLOOKUP del lado
-// débito (Valor, Comisión intercambio o Comisión administrativa según el tipo
-// A/B/C), Crédito = el mismo valor del lado crédito × -1, Valor neto = D + C.
-// Las filas salen de /redeban-master (se pide al abrir la vista); el cuadre por
-// cuenta (Valor PMD vs Host) reutiliza el cierre Redeban ya cargado.
-const TIPO_OPERACION_PMD = {
-  A: 'A. Valor neto de la operación', B: 'B. Comisión de intercambio',
-  C: 'C. Comisión administrativa', OTRO: 'Cancelación partida Ban. Rep',
-};
-const ESTADO_FILA_MASTER = {
-  CALCULADO: ['', ''], SIN_MOVIMIENTO_PMD: ['Sin movimiento', 'info'],
-  NIVEL_DUPLICADO: ['Código duplicado en PMD', 'warn'], CAPTURA_MANUAL: ['Captura manual', 'warn'],
-};
-const COLUMNAS_PMD_MEDIDAS = [
-  ['cantidad', 'Cantidad'], ['valor', 'Valor'], ['comision_intercambio', 'Comisión Intercambio'],
-  ['comision_admin', 'Comisión Administrativa'], ['neto', 'Neto'],
-];
-const MASTER_POR_PAGINA = 100;
-const cantidadPmd = (v) => (v != null ? Number(v).toLocaleString('es-CO') : '—');
-let hojaMaster = null;          // respuesta de /redeban-master
-let hojaMasterJornada = null;   // jornada de hojaMaster (o de la carga en curso)
-let hojaMasterError = null;
-const filtroMaster = { q: '', cuenta: '', tipo: '', soloMovimiento: true, pagina: 0 };
-
-function reiniciarHojaMaster() {
-  hojaMaster = null;
-  hojaMasterJornada = null;
-  hojaMasterError = null;
-  Object.assign(filtroMaster, { q: '', cuenta: '', tipo: '', soloMovimiento: true, pagina: 0 });
-}
-
-async function cargarHojaMaster() {
-  const jornada = idJornadaConciliacion;
-  hojaMasterJornada = jornada;
-  hojaMaster = null;
-  hojaMasterError = null;
-  try {
-    const r = await apiFetch(`${API}/jornadas/${jornada}/redeban-master`);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const d = await r.json();
-    if (hojaMasterJornada !== jornada) return; // cambió la fecha mientras tanto
-    hojaMaster = d;
-  } catch (e) {
-    if (hojaMasterJornada !== jornada) return;
-    hojaMasterError = e.message || String(e);
-  }
-  if (vistaResultado === 'mastercard') renderVistaMastercardPmd(el('reconVistaMastercard'));
-}
-
-function filaMasterConMovimiento(f) {
-  if (f.estado !== 'CALCULADO' && f.estado !== 'SIN_MOVIMIENTO_PMD') return true; // manual o incompleta
-  return [f.debito, f.credito].some((v) => v != null && Number(v) !== 0);
-}
-
-function filasMasterFiltradas() {
-  const q = filtroMaster.q.toLowerCase().trim();
-  return (hojaMaster?.filas || []).filter((f) => (!filtroMaster.soloMovimiento || filaMasterConMovimiento(f))
-    && (!filtroMaster.cuenta || f.cuenta === filtroMaster.cuenta)
-    && (!filtroMaster.tipo || f.tipo === filtroMaster.tipo)
-    && (!q || [f.cuenta, f.codigo_pmd, f.nombre_operacion, f.validacion, f.dispositivo]
-      .some((x) => String(x || '').toLowerCase().includes(q))));
-}
-
-function celdaHostMaster(h) {
-  if (!h || h.estado === 'INSUMO_FALTANTE') return '<td class="num muted">—</td>';
-  // La diferencia solo cuenta en las fuentes que se consultan para la cuenta.
-  const dif = h.obligatoria && h.diferencia != null && Number(h.diferencia) !== 0
-    ? `<br><small class="muted">dif. ${money(h.diferencia)}</small>` : '';
-  return `<td class="num" title="${esc(h.estado)}">${h.obligatoria ? '* ' : ''}${money(h.neto)}${dif}</td>`;
-}
-
-function cuadreCuentasMasterHtml() {
-  const cuentas = (ultimoCierreRedeban?.cuentas || []).filter((c) => c.neto_pmd == null || Number(c.neto_pmd) !== 0
-    || FUENTES_HOST.some((tx) => c.host?.[tx]?.neto != null && Number(c.host[tx].neto) !== 0));
-  if (!cuentas.length) return '<div class="emptyDetail">Sin cuentas con valor PMD ni movimientos Host.</div>';
-  const filas = cuentas.map((c) => `<tr>
-      <td><a href="#" onclick="filtrarHojaMasterCuenta('${esc(c.cuenta)}');return false">${esc(c.cuenta)}</a></td>
-      <td class="num">${money(c.debito)}</td><td class="num">${money(c.credito)}</td><td class="num"><b>${money(c.neto_pmd)}</b></td>
-      ${FUENTES_HOST.map((tx) => celdaHostMaster(c.host?.[tx])).join('')}
-      <td>${tagRedeban(c.estado)}</td>
-      <td><button type="button" class="btn" onclick="abrirAgenteIntegral('cuenta', ${esc(JSON.stringify(String(c.cuenta)))}, '¿Por qué cuadra o no esta cuenta contra Host?')"
-        title="Abre el agente integral con las filas y el cuadre de esta cuenta">✦ IA</button></td></tr>`).join('');
-  return `<div class="card" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead><tr>
-      <th>Cuenta</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Valor PMD</th>
-      ${FUENTES_HOST.map((tx) => `<th class="num">${tx} neto</th>`).join('')}<th>Estado</th><th>IA</th>
-    </tr></thead><tbody>${filas}</tbody></table></div></div>
-    <p class="filterHint">Valor PMD = SUMIF de la columna Valor neto por cuenta, como el bloque "CUADRE CTA" de la hoja. Host: neto (debe − haber) de cada fuente, sin sumarlas entre sí; * fuente que se consulta para la cuenta; dif. = Valor PMD − neto Host. Clic en la cuenta para ver sus filas.</p>`;
-}
-
-function filtrarHojaMasterCuenta(cuenta) {
-  Object.assign(filtroMaster, { cuenta, pagina: 0 });
-  const sel = el('mcCuenta');
-  if (sel) sel.value = cuenta;
-  renderHojaMasterTabla();
-  el('mcHoja')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function cambiarFiltroMaster(campo, valor) {
-  filtroMaster[campo] = valor;
-  filtroMaster.pagina = 0;
-  renderHojaMasterTabla();
-}
-
-function paginaHojaMaster(delta) {
-  filtroMaster.pagina += delta;
-  renderHojaMasterTabla();
-}
-
-function renderHojaMasterTabla() {
-  const cont = el('mcHojaTabla');
-  if (!cont) return;
-  const filas = filasMasterFiltradas();
-  const paginas = Math.max(1, Math.ceil(filas.length / MASTER_POR_PAGINA));
-  filtroMaster.pagina = Math.min(Math.max(0, filtroMaster.pagina), paginas - 1);
-  const ini = filtroMaster.pagina * MASTER_POR_PAGINA;
-  const cuerpo = filas.slice(ini, ini + MASTER_POR_PAGINA).map((f) => {
-    const [estado, clase] = ESTADO_FILA_MASTER[f.estado] || [f.estado, 'warn'];
-    return `<tr${f.estado === 'CAPTURA_MANUAL' ? ' class="pmdControl"' : ''}>
-      <td>${esc(f.cuenta || '—')}</td><td>${esc(f.centro || '')}</td>
-      <td>${esc(TIPO_OPERACION_PMD[f.tipo] || f.tipo)}</td><td>${esc(f.codigo_pmd || '')}</td>
-      <td class="pmdProducto">${esc(f.nombre_operacion || '')}</td>
-      <td class="num">${money(f.debito)}</td><td class="num">${money(f.credito)}</td><td class="num"><b>${money(f.neto)}</b></td>
-      <td class="num">${cantidadPmd(f.cantidad_debito)}</td><td class="num">${cantidadPmd(f.cantidad_credito)}</td>
-      <td>${estado ? `<span class="tag ${clase}">${esc(estado)}</span>` : ''}${f.tipo_inconsistente ? ' <span class="tag warn" title="El tipo de la fila no coincide con las columnas que trae la fórmula del Excel">Tipo inconsistente</span>' : ''}</td>
-      <td>${esc(f.nivel_1 || '')}</td><td>${esc(f.nivel_2 || '')}</td><td>${esc(f.movimiento || '')}</td>
-      <td>${esc(f.emisor_adquirente || '')}</td><td class="pmdValidacion">${esc(f.validacion || '')}</td>
-      <td>${esc(f.reporte || '')}</td><td>${esc(f.grupo_movimiento || '')}</td><td>${esc(f.dispositivo || '')}</td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="19" class="muted">Ninguna fila cumple los filtros.</td></tr>';
-  cont.innerHTML = `
-    <div class="card" style="padding:0"><div class="tableScroll pmdScroll"><table class="reconTable pmdTable"><thead><tr>
-      <th>Cuenta contable</th><th>Centro de costos</th><th>Tipo operación</th><th>Cód. operación</th><th>Nombre operación</th>
-      <th class="num">Débito</th><th class="num">Crédito</th><th class="num">Valor neto</th><th class="num">Cant. trx DB</th><th class="num">Cant. trx CR</th>
-      <th>Estado</th><th>Nivel 1</th><th>Nivel 2</th><th>Mov. nal / internal</th><th>Emisor / adquirente</th>
-      <th>Validación</th><th>Reporte actual comp</th><th>Movimiento</th><th>Dispositivo</th>
-    </tr></thead><tbody>${cuerpo}</tbody></table></div></div>
-    <div class="detailPager"><span class="pagerInfo">${filas.length ? `Filas ${ini + 1}–${Math.min(ini + MASTER_POR_PAGINA, filas.length)} de ${filas.length}` : 'Sin filas'}</span>
-      <span><button type="button" class="btn" ${filtroMaster.pagina === 0 ? 'disabled' : ''} onclick="paginaHojaMaster(-1)">Anterior</button>
-      <button type="button" class="btn" ${filtroMaster.pagina >= paginas - 1 ? 'disabled' : ''} onclick="paginaHojaMaster(1)">Siguiente</button></span></div>`;
-}
-
-function archivoPmdHtml(filasPmd) {
-  if (!filasPmd.length) return '';
-  const celdas = (f, lado) => COLUMNAS_PMD_MEDIDAS.map(([k]) => {
-    const v = f[`${lado}_${k}`];
-    return `<td class="num">${k === 'cantidad' ? cantidadPmd(v) : money(v)}</td>`;
+  const conValor = lineas.filter((f) => f.fuente != null).length;
+  const controles = Object.entries(p.controles || {}).map(([codigo, c]) => {
+    const valor = c.valor != null ? money(c.valor) : (c.debito != null ? `D ${money(c.debito)} · C ${money(c.credito)}` : '—');
+    return `<tr><td>${esc(codigo.replaceAll('_', ' '))}</td><td class="num">${valor}</td><td>${c.estado ? tagPlantilla(c.estado) : '—'}</td><td class="muted">${esc(c.nota || '')}${c.nota && c.formula_excel ? '<br>' : ''}<code>${esc(c.formula_excel || '')}</code></td></tr>`;
   }).join('');
-  const cuerpo = filasPmd.map((f) => `<tr${f.info === 'CONTROL' ? ' class="pmdControl"' : ''}>
-      <td class="pmdProducto">${esc(f.producto_servicio || '—')}</td><td>${esc(f.nivel || '—')}</td>
-      ${celdas(f, 'debito')}${celdas(f, 'credito')}
-      <td class="num">${money(f.total)}</td><td>${f.info ? `<span class="tag info">${esc(f.info)}</span>` : ''}</td>
-    </tr>`).join('');
-  const medidas = COLUMNAS_PMD_MEDIDAS.map(([, t]) => `<th class="num">${t}</th>`).join('');
-  return `<details class="section pmdArchivo"><summary>Archivo PMD de la jornada (hoja PMD, fuente de los VLOOKUP) · ${filasPmd.length} filas</summary>
-    <div class="card" style="padding:0"><div class="tableScroll pmdScroll"><table class="reconTable pmdTable"><thead>
-      <tr><th rowspan="2">Producto / Servicio</th><th rowspan="2">Nivel</th><th colspan="5" class="pmdGrupo">DÉBITO</th><th colspan="5" class="pmdGrupo">CRÉDITO</th><th rowspan="2" class="num">Total</th><th rowspan="2">INFO</th></tr>
-      <tr>${medidas}${medidas}</tr>
-    </thead><tbody>${cuerpo}</tbody></table></div></div></details>`;
+  const sinUbicarHtml = sinUbicar.length
+    ? `<div class="card section"><h3>Filas del motor que no están en la plantilla actual</h3>
+        <p class="filterHint">Vienen de la versión anterior de la plantilla y no tienen fila equivalente en el Excel vigente; no entran en los totales.</p>
+        <div class="tableScroll"><table class="reconTable"><thead><tr><th>Fila (versión anterior)</th><th>Cuenta</th><th>Concepto</th><th>Débito</th><th>Crédito</th></tr></thead>
+        <tbody>${sinUbicar.map((f) => `<tr><td class="num">${f.fila}</td><td>${esc(f.cuenta)}</td><td>${esc(f.concepto)}</td><td class="num">${money(f.debito)}</td><td class="num">${money(f.credito)}</td></tr>`).join('')}</tbody></table></div></div>`
+    : '';
+  cont.innerHTML = `
+    <div class="head"><div><h1>Plantilla Maestra · Credibanco</h1><p>Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Formato: ${esc(PLANTILLA_MAESTRA_LAYOUT.fuente)}</p></div></div>
+    <div class="flow summaryFlow">
+      <div class="fc"><small>TOTAL DÉBITO (F211)</small><b>${money(total.debito)}</b></div>
+      <div class="fc"><small>TOTAL CRÉDITO (G211)</small><b>${money(total.credito)}</b></div>
+      <div class="fc"><small>DIFERENCIA (F212)</small><b>${money(dif.diferencia)}</b></div>
+      <div class="fc"><small>LÍNEAS CON VALOR AUTOMÁTICO</small><b>${conValor} de ${lineas.length}</b></div>
+    </div>
+    <p class="friendlyNote">Misma hoja que diligencia Operaciones: filas, secciones y subtotales en el mismo orden, con las fórmulas del Excel. Los valores que el sistema ya calcula (Carta de Compensación, TOTALES CAET/CANT, td cuadre DEPO + HA22 y la compensación VISA) se ubican por cuenta y concepto; el resto aparece como <b>Sin fuente automática</b> y cuenta como 0 en los subtotales, por eso la diferencia todavía no es la del cuadre real. Pasa el cursor sobre ⓘ para ver de dónde sale cada fila en el Excel.</p>
+    <div class="card section" style="padding:0"><div class="tableScroll"><table class="reconTable"><thead><tr>
+      <th>Fila</th><th>Cuenta</th><th>Concepto</th><th>NIT</th><th>Débito</th><th>Crédito</th><th>Fuente</th><th>Estado</th>
+    </tr></thead><tbody>${filas.map((f) => filaPlantillaExcelHtml(f, p)).join('')}</tbody></table></div></div>
+    ${sinUbicarHtml}
+    <div class="card section"><h3>Controles de la Plantilla</h3>
+      <div class="tableScroll"><table class="reconTable"><thead><tr><th>Control</th><th>Valor</th><th>Estado</th><th>Detalle / fórmula</th></tr></thead><tbody>${controles || '<tr><td colspan="4" class="muted">Sin controles.</td></tr>'}</tbody></table></div>
+    </div>
+    ${liquidacionVisaHtml(ultimaConciliacionVisa)}`;
 }
 
-function renderVistaMastercardPmd(cont) {
-  if (!cont) return;
-  if (hojaMasterJornada !== idJornadaConciliacion) {
-    cont.innerHTML = '<div class="emptyDetail">Calculando hoja REDEBAN MASTER…</div>';
-    void cargarHojaMaster();
-    return;
-  }
-  if (hojaMasterError) {
-    cont.innerHTML = `<div class="emptyDetail">No se pudo calcular la hoja REDEBAN MASTER: ${esc(hojaMasterError)}</div>`;
-    return;
-  }
-  if (!hojaMaster) {
-    cont.innerHTML = '<div class="emptyDetail">Calculando hoja REDEBAN MASTER…</div>';
-    return;
-  }
-  const d = hojaMaster;
-  if (d.estado === 'INSUMO_PMD_FALTANTE') {
-    cont.innerHTML = '<div class="explain"><b>Sin archivo PMD procesado.</b> Carga el insumo PMD de esta jornada en Insumos para ver el formato PMD.</div>';
-    return;
-  }
-  const t = d.totales || {};
-  const cuentasHoja = [...new Set(d.filas.map((f) => f.cuenta).filter((c) => c && c !== 'N/A' && c !== 'None'))].sort();
-  cont.innerHTML = `
-    <h3 class="section">Mastercard · Formato PMD</h3>
-    <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Hoja ${esc(d.anotaciones?.hoja || 'REDEBAN MASTER')} de ${esc(d.anotaciones?.archivo || '—')} · Homologación ${esc(d.catalogo?.version || '')}</p>
-    <div class="flow summaryFlow">
-      <div class="fc"><small>TOTAL DÉBITO</small><b>${money(t.debito)}</b></div>
-      <div class="fc"><small>TOTAL CRÉDITO</small><b>${money(t.credito)}</b></div>
-      <div class="fc"><small>VALOR NETO (SUMA P)</small><b>${money(t.neto)}</b></div>
-      <div class="fc"><small>FILAS CON MOVIMIENTO</small><b>${Number(t.con_movimiento || 0)} de ${Number(t.filas || 0)}</b></div>
-    </div>
-    <p class="friendlyNote">Misma lógica de la hoja <b>REDEBAN MASTER</b>: cada código de operación PMD tiene su cuenta contable y centro de costos. <b>Débito</b> = valor del lado débito del PMD para ese código (Valor si es tipo A, Comisión intercambio si es B, Comisión administrativa si es C); <b>Crédito</b> = el mismo valor del lado crédito × −1; <b>Valor neto</b> = Débito + Crédito. Un código que no viene en el PMD cuenta 0, como el IFERROR del Excel. Las filas de <b>captura manual</b> (G.M.F, pago compensación Redeban, etc.) se digitan en el Excel y aquí quedan sin valor.${Number(t.incompletas) ? ` <b>${Number(t.incompletas)} filas sin cifra</b> (código duplicado en el PMD): los totales no se calculan.` : ''}</p>
-    ${typeof integralPanelHtml === 'function' ? integralPanelHtml('mastercard') : ''}
-    <h3 class="section">Cuadre por cuenta</h3>
-    ${cuadreCuentasMasterHtml()}
-    <h3 class="section" id="mcHoja">Hoja REDEBAN MASTER</h3>
-    <div class="toolbar">
-      <input id="mcBuscar" class="search" placeholder="Buscar cuenta, código, operación, validación…" aria-label="Buscar en la hoja" value="${esc(filtroMaster.q)}" oninput="cambiarFiltroMaster('q', this.value)">
-      <select id="mcCuenta" class="select" aria-label="Filtrar por cuenta" onchange="cambiarFiltroMaster('cuenta', this.value)">
-        <option value="">Todas las cuentas</option>${cuentasHoja.map((c) => `<option value="${esc(c)}"${c === filtroMaster.cuenta ? ' selected' : ''}>${esc(c)}</option>`).join('')}
-      </select>
-      <select class="select" aria-label="Filtrar por tipo de operación" onchange="cambiarFiltroMaster('tipo', this.value)">
-        <option value="">Todos los tipos</option>${Object.entries(TIPO_OPERACION_PMD).map(([k, v]) => `<option value="${k}"${k === filtroMaster.tipo ? ' selected' : ''}>${esc(v)}</option>`).join('')}
-      </select>
-      <label class="select" style="display:flex;align-items:center;gap:6px"><input type="checkbox" ${filtroMaster.soloMovimiento ? 'checked' : ''} onchange="cambiarFiltroMaster('soloMovimiento', this.checked)"> Solo con movimiento</label>
-    </div>
-    <div id="mcHojaTabla"></div>
-    ${archivoPmdHtml(Array.isArray(ultimoCierreRedeban?.filas_pmd) ? ultimoCierreRedeban.filas_pmd : [])}`;
-  renderHojaMasterTabla();
+function abrirPlantillaMaestra() {
+  detalleCuentaOrigenScrollY = window.scrollY;
+  document.querySelectorAll('.panel').forEach((x) => x.classList.remove('active'));
+  el('plantillaMaestraPanel').classList.add('active');
+  window.scrollTo(0, 0);
+  renderPaginaPlantillaMaestra();
 }
+el('btnVolverDesdePlantilla')?.addEventListener('click', volverAConciliacion);
 
 // ---- Conciliación Redeban: cuadre con la hoja ESTRUCTURA (ver cierre-redeban) ----
 // Cada código de operación PMD se asigna a una cuenta con la homologación de la
@@ -3028,7 +2000,6 @@ async function cargarCierreRedeban() {
   const cont = el('cierreRedebanContent');
   if (!cont) return;
   ultimoCierreRedeban = null;
-  reiniciarHojaMaster();
   if (!idJornadaConciliacion) {
     cont.innerHTML = '<div class="emptyDetail">Selecciona una fecha contable para ver el cuadre Redeban de esta jornada.</div>';
     return;
@@ -3184,7 +2155,6 @@ const ESTADO_VISA_LABEL = {
   SIN_CAPTURA_CARTA: 'Falta capturar carta (L162)',
   FALTA_TRM: 'Falta TRM',
   CAPTURADO: 'Capturado',
-  DEL_ISS: 'Tomado del International SS',
   SIN_CAPTURA: 'Sin captura (vale 0)',
   CALCULADO: 'Calculado',
   ...ESTADO_REDEBAN_LABEL,
@@ -3192,7 +2162,7 @@ const ESTADO_VISA_LABEL = {
 
 function tagVisa(estado) {
   const e = String(estado || '');
-  const tipo = /^(CONCILIADO|CUADRA|COINCIDE|CALCULADO|CAPTURADO|DEL_ISS|LIQUIDACION_CALCULADA)$/.test(e) ? 'ok'
+  const tipo = /^(CONCILIADO|CUADRA|COINCIDE|CALCULADO|CAPTURADO|LIQUIDACION_CALCULADA)$/.test(e) ? 'ok'
     : /^(SIN_CONSULTA_HOST|SIN_MOVIMIENTO|SIN_CAPTURA$)/.test(e) ? 'info' : 'warn';
   return `<span class="tag ${tipo}" title="${esc(e)}">${esc(ESTADO_VISA_LABEL[e] || e || '—')}</span>`;
 }
@@ -3210,7 +2180,7 @@ function numVisa(v, decimales = 2) {
 // (positivo = débito, negativo = crédito); pendientes de confirmar con Operaciones.
 const AYUDA_CAPTURA_VISA = {
   M169: { donde: 'TRM que viene en el correo de VISA del día.', ejemplo: '4012.3456', signo: 'siempre positiva, hasta 4 decimales' },
-  L170: { donde: 'Se toma solo del PDF International SS: monto de la FTSRE 9000737875 (Banco Bilbao Vizcaya Argentaria Colombia). Digítalo solo para corregirlo.', ejemplo: '1207465.59', signo: 'positivo si es DB (VISA cobra), negativo si es CR' },
+  L170: { donde: 'Neto del PDF International SS para BBVA Colombia (FTSRE 1000804671).', ejemplo: '363512.54', signo: 'positivo si VISA abona a BBVA (CR), negativo si cobra (DB)' },
   L169: { donde: 'Total en USD del correo de VISA.', ejemplo: '0.00' },
   L172: { donde: 'Valor TII del archivo GOF, en USD.', ejemplo: '0.00' },
   N179: { donde: 'Controversia (dispute) en USD del correo; cuenta 196095001815.', ejemplo: '223.56' },
@@ -3349,7 +2319,7 @@ function renderConciliacionVisa(mensaje = '') {
       ${avisoCaptura}
       <div class="tableScroll"><table class="reconTable"><thead><tr><th>Celda</th><th>Concepto</th><th>Estado</th><th>De dónde sale</th><th>Unidad</th><th>Vigente</th><th>Nuevo valor</th><th>Referencia de los insumos</th></tr></thead>
       <tbody>${captura}</tbody></table></div>
-      <p class="filterHint"><b style="color:var(--red)">*</b> Obligatorio. Puedes usar coma o punto decimal (ej. 4012,3456 o 4012.3456) y signo menos para valores negativos (ej. -500000). La referencia de los insumos es solo para comparar: no se copia sola.</p>
+      <p class="filterHint"><b style="color:var(--red)">*</b> Obligatorio. Usa punto como separador decimal (ej. 4012.3456) y signo menos para valores negativos (ej. -500000); las comas de miles se ignoran. La referencia de los insumos es solo para comparar: no se copia sola.</p>
       <div class="actionbar">
         <input type="text" id="visaObservacion" maxlength="500" placeholder="Observación (opcional)" aria-label="Observación de la captura" style="flex:1;min-width:12rem">
         <button type="button" class="btn primary" id="btnGuardarCapturaVisa">Guardar captura</button>
@@ -3411,13 +2381,125 @@ async function guardarCapturaVisa() {
   if (!r.ok) {
     let detalle = `HTTP ${r.status}`;
     try { const j = await r.json(); detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* sin cuerpo */ }
-    if (msg) msg.textContent = `No se pudo guardar: ${errorCapturaVisa(detalle)}`;
+    if (msg) msg.textContent = `No se pudo guardar: ${detalle}`;
     if (boton) boton.disabled = false;
     return;
   }
   ultimaConciliacionVisa = await r.json();
   renderConciliacionVisa(`Captura guardada (${Object.keys(valores).join(', ')}).`);
   renderReporteUnificado();
+}
+
+// ---- Agente IA (storyboard de UX, ver aviso en la pantalla — no hay IA real conectada) ----
+function verIA(cta, diff) {
+  const navBtn = document.querySelectorAll('.nav button')[2];
+  go('ia', navBtn);
+  el('caseDiff').textContent = diff;
+  el('caseDiff').style.color = 'var(--red)';
+  const st = el('aiState');
+  st.className = 'tag warn';
+  st.textContent = 'Excepción';
+  el('aiResult').innerHTML =
+    '<b>Excepción no resuelta por reglas vigentes</b><p>Las reglas vigentes no pudieron cerrar automáticamente esta diferencia de ejemplo.</p>' +
+    '<button class="btn primary" onclick="runGovernedAI()">Analizar diferencia con IA (demo)</button>';
+  ['afterAI', 'confirmedCause', 'reprocessResult'].forEach((id) => {
+    const x = el(id);
+    x.style.display = 'none';
+    x.classList.remove('aiLocked');
+  });
+}
+
+function runGovernedAI() {
+  const state = el('aiState');
+  const box = el('aiResult');
+  state.className = 'tag info';
+  state.textContent = 'Analizando';
+  box.innerHTML = '<b>Analizando evidencia (demo)...</b><p>Cuenta, importe, fecha, referencia y movimientos relacionados.</p><div class="progress"><span id="govBar" style="width:8%"></span></div>';
+  let n = 8;
+  const t = setInterval(() => {
+    n += 16;
+    const b = el('govBar');
+    if (b) b.style.width = `${Math.min(n, 100)}%`;
+    if (n >= 100) {
+      clearInterval(t);
+      state.textContent = 'Propuesta IA';
+      box.innerHTML = '<b>Análisis completado (demo)</b><p>Se encontró una hipótesis de ejemplo con evidencia suficiente para revisión.</p>';
+      box.classList.add('aiLocked');
+      const p = el('afterAI');
+      p.style.display = 'block';
+      p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, 120);
+}
+
+function confirmCause() {
+  el('afterAI').classList.add('aiLocked');
+  const state = el('aiState');
+  state.className = 'tag ok';
+  state.textContent = 'Causa confirmada';
+  const c = el('confirmedCause');
+  c.style.display = 'block';
+  toast('Causa confirmada (demo); los importes no cambiaron');
+  setTimeout(() => c.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+}
+
+function discardCause() {
+  el('afterAI').classList.add('aiLocked');
+  const state = el('aiState');
+  state.className = 'tag warn';
+  state.textContent = 'Hipótesis descartada';
+  toast('Hipótesis descartada (demo); la excepción permanece abierta');
+}
+
+function automateAndReprocess() {
+  const btn = el('btnAutomatizar');
+  if (btn) { btn.disabled = true; btn.textContent = 'Aplicando regla y reejecutando...'; }
+  el('confirmedCause').classList.add('aiLocked');
+  const result = el('reprocessResult');
+  result.style.display = 'block';
+  result.innerHTML =
+    '<div class="title">Automatización en curso (demo) <span class="tag info">Procesando</span></div>' +
+    '<div class="aiAutoFlow"><div id="auto1" class="aiAutoStep">1<b>Proponer regla</b></div><div id="auto2" class="aiAutoStep">2<b>Aplicar regla</b></div><div id="auto3" class="aiAutoStep">3<b>Reejecutar caso</b></div></div>' +
+    '<div class="progress"><span id="autoBar" style="width:8%"></span></div>';
+  result.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  let n = 8;
+  const t = setInterval(() => {
+    n += 12;
+    const bar = el('autoBar');
+    if (bar) bar.style.width = `${Math.min(n, 100)}%`;
+    if (n >= 34) el('auto1')?.classList.add('done');
+    if (n >= 66) el('auto2')?.classList.add('done');
+    if (n >= 100) {
+      el('auto3')?.classList.add('done');
+      clearInterval(t);
+      const diff = el('caseDiff');
+      diff.textContent = '$0';
+      diff.style.color = 'var(--green)';
+      el('ruleVersion').textContent = 'Versión 19';
+      const st = el('aiState');
+      st.className = 'tag ok';
+      st.textContent = 'Conciliado';
+      result.innerHTML =
+        '<div class="title">Resultado del reproceso (demo) <span class="tag ok">Conciliado</span></div>' +
+        '<div class="aiAutoFlow"><div class="aiAutoStep done">1<b>Regla propuesta</b></div><div class="aiAutoStep done">2<b>Regla aplicada</b></div><div class="aiAutoStep done">3<b>Caso reejecutado</b></div></div>' +
+        '<div class="friendlyNote"><b>Reporte Maestro actualizado (simulado).</b> La regla quedó aplicada y el caso fue reejecutado sin pasos adicionales para el usuario.</div>';
+      toast('Regla aplicada y caso conciliado (demo)');
+    }
+  }, 110);
+}
+
+function openEmailDraft() {
+  drawerContent.innerHTML = `<h2>Borrador de correo (demo)</h2>
+    <div class="friendlyNote"><b>La IA genera el texto, pero no envía el correo ni accede al buzón del usuario.</b></div>
+    <div class="emailDraft">
+      <div class="subject"><b>Asunto:</b> Validación diferencia conciliación Redeban</div>
+      Buenos días,<br><br>
+      Durante el proceso de conciliación identificamos una diferencia de <b>${esc(el('caseDiff').textContent)}</b> asociada a la cuenta de ejemplo.<br><br>
+      El análisis encontró un posible movimiento posterior en Host. Agradecemos validar la información correspondiente.<br><br>
+      Gracias.
+    </div>
+    <div class="actionbar"><button class="btn" onclick="closeDrawer()">Cerrar</button></div>`;
+  openDrawer();
 }
 
 // Si el navegador restaura la página desde bfcache (ej. botón "atrás" tras

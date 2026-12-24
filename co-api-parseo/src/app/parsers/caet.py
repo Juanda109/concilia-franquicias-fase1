@@ -1,6 +1,5 @@
 from pathlib import Path
 from app.parsers.base import Parser
-from app.parsers._tarjeta import enmascarar_campo_tarjeta
 from app.ingestion.result import IngestionResult,RecordError
 from app.repositories.database import connection
 
@@ -69,18 +68,11 @@ def _tii_recibida(tipo,tx,vl_total,vl_interc):
   return total-interc
  return None
 
-# Posiciones 198-199 (COD_ERROR): el CAET real del 10-12-2026 solo trae "00",
-# "T " y " S" (las 200-201 siempre "00"). El cuadre real de ese dia suma las
-# lineas "T" y "S" en el canje recibido (tarjeta debito/credito, reversiones
-# 26, reembolsos, TII), asi que son indicadores, no rechazos.
-CODIGOS_SIN_ERROR=frozenset({"00","T","S"})
-def _sin_error(cod_error): return cod_error in CODIGOS_SIN_ERROR
-
 def _cuenta(cod_error,tipo,canal,tx,bin_dest,mot_cob):
  """Clasificador ordenado (26 ramas) de la columna "cuenta" de la hoja
  "parte" del Excel real — primera condición que haga match, gana. Vacía si
  COD_ERROR<>'00' (se evalúa antes que todo lo demás), o si ninguna rama aplica."""
- if not _sin_error(cod_error): return ""
+ if cod_error!="00": return ""
  D,C,T,B,P,K=tipo,canal,tx,bin_dest,canal,mot_cob  # alias cortos, un ojo al original de Excel
  if D=="DEBITO" and P!="CNB" and T in ("02","06"): return "017-CANJE RECIBIDO TARJETA DEBITO"
  if D=="DEBITO" and B!="404279" and P!="CNB" and T=="04": return "017-ORIGINAL PAGOS A TARJETAS DEBITO"
@@ -126,17 +118,16 @@ def _cuenta_880(bin_dest,tipo,canal,tx):
 def _persiste(cod_error,cuenta,cuenta_880,cuenta_comision):
  """Filtro de persistencia CAET — reglas ordenadas, la primera que aplique
  gana. Devuelve (persistir:bool, motivo_codigo:str)."""
- if _sin_error(cod_error) and cuenta!="": return True,"CLASIFICACION_CUENTA"
+ if cod_error=="00" and cuenta!="": return True,"CLASIFICACION_CUENTA"
  if cuenta_880!="": return True,"CLASIFICACION_CUENTA_880"
  if cuenta_comision!="": return True,"CLASIFICACION_COMISION"
- if not _sin_error(cod_error) and cuenta_880=="" and cuenta_comision=="": return False,"COD_ERROR_NO_APLICABLE"
+ if cod_error!="00" and cuenta_880=="" and cuenta_comision=="": return False,"COD_ERROR_NO_APLICABLE"
  # Aqui ya no queda ninguna cuenta: las reglas anteriores devolvieron todo
  # caso con cuenta, cuenta_880 o cuenta_comision.
  return False,"SIN_CLASIFICACION_FUNCIONAL"
 
 class CAETParser(Parser):
  tipo_insumo="CAET"
- version="3"  # 2: TARJETA enmascarada; 3: COD_ERROR "T"/"S" no son rechazo
  def parse(self,source:Path):
   r=IngestionResult(self.tipo_insumo)
   descartes={}
@@ -148,8 +139,6 @@ class CAETParser(Parser):
    row["TX"]=_tx_normalizado(row["TX"])
    row["ESPACIOS"]=_canal(row["TX"],row["XX"])
    row["TIPO"]=_tipo(row["TARJETA"])
-   # PCI DSS: el BIN ya se uso para TIPO; se persiste solo BIN + 4 ultimos.
-   row["TARJETA"]=enmascarar_campo_tarjeta(row["TARJETA"])
    row["VL_INTERC"]=_vl_interc(row["TX"],row["TIPO"],row.pop("VL_INTERC_RAW"))
    row["COMISION_OP_EXITOSAS"]=_comision_op_exitosas(row["TX"],row["BIN_DEST"])
    row["TII_RECIBIDA_EMISOR_VISA_OP_REVER_VENTAS"]=_tii_recibida(row["TIPO"],row["TX"],row["VL_TOTAL"],row["VL_INTERC"])

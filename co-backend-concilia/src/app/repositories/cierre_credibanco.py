@@ -12,11 +12,8 @@ import json
 from pathlib import Path
 
 from app.core.cierre_credibanco_v67 import construir_cierre
-from app.repositories.cobertura import leer_cobertura
 
 TIPOS = ("CAET", "CANT", "DEPO", "CARTA_COMPENSACION", "HA22", "HA26", "HA32")
-# Listados Host batch que alimentan G65 (MPLS5434) y el control MRLS7801.
-TIPOS_BATCH = ("PMPD1322", "PMRD8000")
 ESTADO_PROCESAMIENTO_OK = "Procesado"
 
 _CATALOGO_RUTA = Path(__file__).resolve().parents[1] / "catalogos" / "cierre_credibanco_v67.json"
@@ -46,42 +43,13 @@ class CierreCredibancoRepository:
             jornada = {"id_jornada": j[0], "fecha_contable": j[1]}
             cur.execute(
                 """SELECT a.ID_ARCHIVO AS id_archivo, i.TIPO_INSUMO AS tipo_archivo,
-                          a.ESTADO_PROCESAMIENTO AS estado_procesamiento,
-                          a.TOTAL_REGISTROS AS total_registros
+                          a.ESTADO_PROCESAMIENTO AS estado_procesamiento
                    FROM CON_ARCHIVO_CARGA a JOIN CON_INSUMO_ESPERADO i ON i.ID_INSUMO=a.ID_INSUMO
                    WHERE a.ID_JORNADA=%s AND i.TIPO_INSUMO=ANY(%s)
                    ORDER BY i.TIPO_INSUMO, a.ID_ARCHIVO""",
-                (id_jornada, list(TIPOS + TIPOS_BATCH)),
+                (id_jornada, list(TIPOS)),
             )
-            todas = cur.fetchall()
-            filas_archivo = [f for f in todas if f["tipo_archivo"] in TIPOS]
-            # Un listado batch con mas de un archivo procesado es ambiguo: no se usa.
-            batch = {}
-            for t in TIPOS_BATCH:
-                ok = [f for f in todas if f["tipo_archivo"] == t and f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK]
-                if len(ok) == 1:
-                    batch[t] = ok[0]
-            procesados: dict[str, list[int]] = {}
-            for f in [f for f in filas_archivo if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK] + list(batch.values()):
-                procesados.setdefault(f["tipo_archivo"], []).append(f["id_archivo"])
-            cobertura = leer_cobertura(self.conn, procesados)["archivos"]
-            incidencias_pmpd1322 = pmrd8000 = None
-            if "PMPD1322" in batch:
-                cur.execute(
-                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe, o.fecha_operacion,
-                              SUBSTRING(i.numero_tarjeta FROM '^[0-9]{6}') AS bin
-                       FROM CON_PMPD1322_INCIDENCIA i
-                       JOIN CON_PMPD1322_OPERACION o ON o.id_incidencia = i.id_pmpd1322_incidencia
-                       WHERE i.id_archivo=%s ORDER BY i.numero_linea""",
-                    (batch["PMPD1322"]["id_archivo"],))
-                incidencias_pmpd1322 = cur.fetchall()
-            if "PMRD8000" in batch:
-                cur.execute(
-                    """SELECT numero_linea, seccion, detalle, numero_registros, valor_operaciones, valor_propinas,
-                              valor_iva, valor_total, valor_descuento, valor_intercambio
-                       FROM CON_PMRD8000_RESULTADO WHERE id_archivo=%s ORDER BY numero_linea""",
-                    (batch["PMRD8000"]["id_archivo"],))
-                pmrd8000 = cur.fetchall()
+            filas_archivo = cur.fetchall()
             archivos = [
                 {
                     "id_archivo": f["id_archivo"],
@@ -99,16 +67,6 @@ class CierreCredibancoRepository:
             h_ids = [ids[t] for t in ("HA22", "HA26", "HA32") if t in ids]
 
             canje, depo, carta, host, evidencia_l6 = [], [], [], [], []
-            cmi_ha22 = None
-
-            if "HA22" in ids:
-                # F90 de la plantilla: haber de la cuenta 299095839 con clave CMI.
-                cur.execute(
-                    """SELECT COALESCE(SUM(haber), 0) AS cmi FROM CON_HA22_RESULTADO
-                       WHERE id_archivo = %(id)s AND TRIM(nucta) = '299095839' AND TRIM(clacon) = 'CMI'""",
-                    {"id": ids["HA22"]},
-                )
-                cmi_ha22 = cur.fetchone()["cmi"]
 
             if c_ids:
                 cur.execute(
@@ -168,8 +126,6 @@ class CierreCredibancoRepository:
                               SUM(valor_fotocopias) AS valor_fotocopias,
                               SUM(valor_red) AS valor_red,
                               SUM(valor_total) AS valor_total,
-                              SUM(valor_incoming) AS valor_recibido,
-                              SUM(valor_outgoing) AS valor_enviado,
                               COUNT(*) FILTER (WHERE valor_proceso IS NULL)::integer AS nulos_proceso,
                               COUNT(*) FILTER (WHERE valor_financiacion IS NULL)::integer AS nulos_financiacion,
                               COUNT(*) FILTER (WHERE valor_fotocopias IS NULL)::integer AS nulos_fotocopias,
@@ -245,10 +201,4 @@ class CierreCredibancoRepository:
             evidencia_l6=evidencia_l6,
             aprobacion_l8=catalogo.get("aprobacion_l8"),
             reglas_cruce=catalogo.get("reglas_cruce", ()),
-            cobertura=cobertura,
-            incidencias_pmpd1322=incidencias_pmpd1322,
-            id_pmpd1322=batch["PMPD1322"]["id_archivo"] if "PMPD1322" in batch else None,
-            pmrd8000=pmrd8000,
-            id_pmrd8000=batch["PMRD8000"]["id_archivo"] if "PMRD8000" in batch else None,
-            cmi_ha22=cmi_ha22,
         )

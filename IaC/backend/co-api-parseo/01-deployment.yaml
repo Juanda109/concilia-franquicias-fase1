@@ -37,7 +37,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: parseo
-          image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-api-parseo:v1.21
+          image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-api-parseo:v1.17
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -73,16 +73,13 @@ spec:
                   key: POSTGRESQL_DATABASE
             - name: DATABASE_URL
               value: postgresql://$(POSTGRESQL_USER):$(POSTGRESQL_PASSWORD)@postgresql:5432/$(POSTGRESQL_DATABASE)
-          # El CAET (~120 MiB, ~440k registros) llega a ~870 MiB al procesarse:
-          # con 512Mi OKD mataba el pod (OOMKilled) y el back reportaba
-          # "No se pudo conectar con el servicio de parseo".
           resources:
             requests:
               cpu: 100m
-              memory: 512Mi
+              memory: 256Mi
             limits:
               cpu: 500m
-              memory: 1536Mi
+              memory: 512Mi
           readinessProbe:
             httpGet:
               path: /health

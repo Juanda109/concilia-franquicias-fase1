@@ -46,46 +46,6 @@ RE_SOLO_SEPARADOR = re.compile(r'^[\s\-]*$')
 RE_CAI160_CODIGO = re.compile(r'^\s*0*(\d{1,2})\s+([A-Z][A-Z .\-]*?[A-Z.])\s{2,}(.*\S)\s*$')
 RE_CAI160_BIN = re.compile(r'^\s*(\d{6})\s+(\S.*?)\s*$')
 
-
-def _entero_cai160(tok):
-    """Importe entero de CAI 160 A: separador de miles "," (recibido/enviado) o
-    "." (consolidado) y "-" al final si es negativo."""
-    neg = tok.endswith('-')
-    tok = tok.rstrip('-').replace('.', '').replace(',', '')
-    if not tok.isdigit():
-        raise ValueError(tok)
-    return -int(tok) if neg else int(tok)
-
-
-def _grupos_cai160(txt):
-    """(recibido, enviado, consolidado) = VALOR TOTAL de cada grupo de la linea.
-    Cada grupo es NRO, VR COMPRAS, VR PROPINAS, VR COMISION, VALOR TOTAL; con
-    NRO 0 la hoja deja en blanco compras y total (solo quedan NRO, propinas y
-    comision; el CONSOLIDADO si escribe su total 0). None si la linea no tiene esa forma."""
-    # Columnas pegadas ("62-655.972.850-"): el "-" de signo va al final, asi que
-    # un "-" seguido de digito separa dos importes.
-    toks = re.sub(r'-(?=\d)', '- ', txt).split()
-    i = 0
-    totales = []
-    try:
-        for g in range(3):
-            nro = _entero_cai160(toks[i])
-            i += 1
-            if nro == 0:
-                if g == 2 and len(toks) - i == 3:
-                    totales.append(_entero_cai160(toks[i + 2]))
-                    i += 3
-                else:
-                    i += 2
-                    totales.append(0)
-            else:
-                totales.append(_entero_cai160(toks[i + 3]))
-                i += 4
-    except (IndexError, ValueError):
-        return None
-    return tuple(totales) if i == len(toks) else None
-
-
 MARCADORES_PRESENTACION = [
     'FECHA DE IMPRESION', 'CAI0224A', 'CAI0228A', 'CARTA DE COMPENSACION', 'INFORME COMPLEMENTARIO',
     'ENTIDAD', 'FECHA:', 'SANTA FE DE BOGOTA', 'SE#ORES', 'SEÑORES', 'BANCO', 'CIUDAD', 'ESTIMADOS',
@@ -106,7 +66,6 @@ def _es_presentacion(norm):
 
 class CartaCompensacionParser(Parser):
     tipo_insumo = "CARTA_COMPENSACION"
-    version = "3"  # 2: "CARGO DE $" repetido = POSICION_NETA_REPETIDA; 3: CAI 160 A recibido/enviado
     sheet_224 = "carta compensacion 224A"
     sheet_228 = "CAI228A"
 
@@ -186,19 +145,6 @@ class CartaCompensacionParser(Parser):
                                       "lado": None, "concepto": "VALOR NETO A SU CARGO", "valor_principal": valor})
                     posicion_neta_224.append(valor)
                     neta_vista = True
-                    continue
-            else:
-                # La carta real (101226.xlsx, 10-12-2026) imprime dos veces seguidas la
-                # linea "CARGO DE $ <valor>". Si repite el mismo valor es la misma posicion
-                # neta (se cuenta aparte, no como "sin regla"); si trae otro valor, la
-                # carta es ambigua y se deja al cuadre 224A vs 228A, que exige una sola.
-                m = RE_CARGO_DE.search(line)
-                if m:
-                    valor = _num(m.group(1))
-                    if valor == posicion_neta_224[-1]:
-                        _descarta("POSICION_NETA_REPETIDA")
-                    else:
-                        posicion_neta_224.append(valor)
                     continue
 
             if RE_TOTALES_FAVOR.search(line):
@@ -288,16 +234,14 @@ class CartaCompensacionParser(Parser):
         r.records.append(fila)
 
     def _parse_cai160(self, ws, r, _descarta):
-        """VALOR TOTAL por BIN y codigo de transaccion: valor_total = CONSOLIDADO,
-        valor_incoming = RECIBIDO y valor_outgoing = ENVIADO (el cuadre canje
-        enviado, filas 6, 16-23, 26 y 29, usa el ENVIADO). Se guarda un registro por
-        BIN y codigo con movimiento; el codigo 99 (TOTALES por BIN) queda como control."""
+        """Valor total consolidado por BIN y codigo de transaccion (filas 6, 16-23,
+        26 y 29 del cuadre canje enviado). Se guarda un registro por BIN y codigo con
+        movimiento; el codigo 99 (TOTALES por BIN) queda como control."""
         bin_actual = None
         esperando_bin = False
         n_codigos = 0
         suma_bin = {}
         total_bin = {}
-        descuadres_grupos = []
         for n in range(1, ws.max_row + 1):
             line = str(ws.cell(n, 1).value or "")
             if not line.strip():
@@ -321,16 +265,6 @@ class CartaCompensacionParser(Parser):
             if not vals:
                 continue
             total = _num(vals[-1])
-            grupos = _grupos_cai160(m.group(3))
-            if grupos is None:
-                r.errors.append(RecordError(n, None, "LINEA_CAI160_INVALIDA",
-                                            f"Codigo {codigo} BIN {bin_actual}: no se leen los grupos recibido/enviado/consolidado"))
-                continue
-            recibido, enviado, consolidado = grupos
-            # El signo del consolidado depende del codigo; su valor absoluto es |recibido - enviado|
-            # (la 99 TOTALES es la suma con signo de los codigos, no se valida asi).
-            if codigo != '99' and abs(consolidado) != abs(recibido - enviado):
-                descuadres_grupos.append(f"{codigo} {bin_actual}")
             if codigo == '99':
                 total_bin[bin_actual] = total
                 r.records.append({"numero_linea": n, "seccion": "CAI0160A", "motivo_codigo": "CAI160_TOTALES",
@@ -339,13 +273,12 @@ class CartaCompensacionParser(Parser):
                 continue
             n_codigos += 1
             suma_bin[bin_actual] = suma_bin.get(bin_actual, 0) + (total or 0)
-            if not total and not recibido and not enviado:
+            if not total:
                 _descarta("CAI160_SIN_MOVIMIENTO")
                 continue
             r.records.append({"numero_linea": n, "seccion": "CAI0160A", "motivo_codigo": f"CAI160_{codigo}",
                               "es_control": False, "lado": None,
-                              "concepto": f"{codigo} {descripcion} - BIN {bin_actual}", "valor_total": total,
-                              "valor_incoming": recibido, "valor_outgoing": enviado})
+                              "concepto": f"{codigo} {descripcion} - BIN {bin_actual}", "valor_total": total})
         r.controls.append({"codigo": "CAI160_LINEAS_CODIGO", "obtenido": n_codigos})
         # Control: en cada BIN la suma de los codigos debe dar su linea 99 TOTALES.
         descuadres = [b for b, t in total_bin.items() if round(suma_bin.get(b, 0) - (t or 0), 2) != 0]
@@ -354,11 +287,6 @@ class CartaCompensacionParser(Parser):
                                         f"Suma de codigos distinta a 99 TOTALES en BIN: {', '.join(descuadres)}"))
         else:
             r.controls.append({"codigo": "CUADRE_CAI160_POR_BIN", "obtenido": len(total_bin), "estado": "OK"})
-        if descuadres_grupos:
-            r.errors.append(RecordError(None, None, "DESCUADRE_CAI160_RECIBIDO_ENVIADO",
-                                        f"Consolidado distinto de recibido - enviado en: {', '.join(descuadres_grupos)}"))
-        else:
-            r.controls.append({"codigo": "CUADRE_CAI160_RECIBIDO_ENVIADO", "obtenido": n_codigos, "estado": "OK"})
 
     def _parse_228(self, ws, r, _descarta, posicion_neta_228):
         for n in range(1, ws.max_row + 1):

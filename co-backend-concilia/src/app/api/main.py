@@ -15,8 +15,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
-from app.api.agente_router import router as agente_router
+from fastapi.responses import JSONResponse
 from app.api.auth_router import router as auth_router
 from app.auth.session import COOKIE_NAME, read_session
 from app.core.auth_config import auth_settings
@@ -30,9 +29,6 @@ from app.repositories.cierre_credibanco import CierreCredibancoRepository
 from app.repositories.cierre_redeban import CierreRedebanRepository
 from app.repositories.conciliacion_visa import ConciliacionVisaRepository
 from app.core.conciliacion_visa import CapturaInvalida
-from app.repositories.plantilla_captura import CapturaPlantillaInvalida, PlantillaCapturaRepository
-from app.core.soportes_carga_masiva import nombre_descarga as nombre_soportes
-from app.repositories.soportes import SoportesRepository
 from pydantic import BaseModel, Field
 from app.clients import minio_client
 from app.clients.parseo_client import parsear
@@ -58,7 +54,6 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Correlation-Id"],
 )
 app.include_router(auth_router)
-app.include_router(agente_router)
 
 
 @app.middleware("http")
@@ -169,18 +164,6 @@ def cierre_redeban(id_jornada: int):
         return resultado
 
 
-@app.get('/api/v1/jornadas/{id_jornada}/redeban-master')
-def redeban_master(id_jornada: int):
-    """Hoja REDEBAN MASTER (Soportes Carga Masiva) fila por fila: cada codigo PMD
-    con su cuenta, debito, credito (*-1), neto y cantidades - misma homologacion
-    que cierre-redeban. Vista "Mastercard - Formato PMD"."""
-    with connection() as c:
-        resultado = CierreRedebanRepository(c).hoja_master(id_jornada)
-        if resultado is None:
-            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
-        return resultado
-
-
 @app.get('/api/v1/jornadas/{id_jornada}/conciliacion-visa')
 def conciliacion_visa(id_jornada: int):
     """Liquidacion VISA de la Plantilla Maestra (fila 5 y filas 161-181) con
@@ -214,59 +197,6 @@ def capturar_visa(id_jornada: int, captura: CapturaVisa, request: Request):
     with connection() as c:
         return ConciliacionVisaRepository(c).ejecutar(id_jornada)
 
-
-class CapturaPlantilla(BaseModel):
-    # Claves "<fila><D|C|R>" de la hoja VISA (p. ej. "4C"); valores como texto. null borra.
-    valores: dict[str, str | None]
-    observacion: str | None = Field(default=None, max_length=500)
-
-
-@app.get('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
-def plantilla_capturas(id_jornada: int):
-    """Valores digitados en la Plantilla Maestra para filas sin fuente automatica."""
-    with connection() as c:
-        resultado = PlantillaCapturaRepository(c).listar(id_jornada)
-        if resultado is None:
-            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
-        return resultado
-
-
-@app.post('/api/v1/jornadas/{id_jornada}/plantilla-maestra/capturas')
-def capturar_plantilla(id_jornada: int, captura: CapturaPlantilla, request: Request):
-    """Guarda debito/credito digitados; cada cambio es una version nueva."""
-    with connection() as c:
-        try:
-            existe = PlantillaCapturaRepository(c).guardar(
-                id_jornada, captura.valores, request.state.usuario, captura.observacion)
-        except CapturaPlantillaInvalida as e:
-            raise HTTPException(422, str(e))
-        if not existe:
-            raise HTTPException(404, 'JORNADA_NO_ENCONTRADA')
-    with connection() as c:
-        return PlantillaCapturaRepository(c).listar(id_jornada)
-
-XLSX_MEDIA_TYPE='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-
-@app.get('/api/v1/jornadas/{id_jornada}/soportes-carga-masiva.xlsx')
-def soportes_carga_masiva(id_jornada:int):
-    """Boton "Exportar a Excel" de la Plantilla Maestra: Soportes Carga Masiva
-    (VISA, PMD, ESTRUCTURA) en el formato de SOPORTES_CARGA_MASIVA_20261130.xlsx
-    - ver app.core.soportes_carga_masiva. Solo lee."""
-    with connection() as c:
-        repo=SoportesRepository(c)
-        try:
-            datos=repo.datos(id_jornada)
-        except ValueError as exc:
-            raise HTTPException(409,'SOPORTES_INCONSISTENTES') from exc
-        if datos is None: raise HTTPException(404,'JORNADA_NO_ENCONTRADA')
-    try:
-        contenido,resumen=SoportesRepository.generar(datos)
-    except ValueError as exc:
-        raise HTTPException(409,'SOPORTES_INCONSISTENTES') from exc
-    logger.info("Soportes jornada %d: %s",id_jornada,resumen)
-    nombre=nombre_soportes(datos['fecha_contable'])
-    return Response(contenido,media_type=XLSX_MEDIA_TYPE,
-        headers={'Content-Disposition':f'attachment; filename="{nombre}"','Cache-Control':'no-store'})
 
 @app.get('/api/v1/archivos/{id_archivo}/errores')
 def archivo_errores(id_archivo: int):

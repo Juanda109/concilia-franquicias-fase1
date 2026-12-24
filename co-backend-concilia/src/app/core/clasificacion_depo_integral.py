@@ -2,10 +2,6 @@
 from decimal import Decimal
 
 CNB = frozenset({'010','011','012','110','111','112'})
-# Oficinas de canje internacional. La 0092 se comporta como la 0090: en el
-# cuadre real del 10-12-2026 sus depositos no van a NAL CONSIGNADOS y su TII va
-# a TII INTER (verificado con tx 06; para 02/26 se asume la misma regla).
-OFICINAS_INTERNACIONALES = frozenset({'0090', '0092'})
 
 def clasificar(tipo, oficina, indicador, amex):
     tipo = str(tipo or '').strip()
@@ -16,18 +12,17 @@ def clasificar(tipo, oficina, indicador, amex):
         return 'CONTROL_RESUMEN_EXCLUIDO'
     if indicador in CNB:
         return '017-OP CNBS'
-    internacional = oficina in OFICINAS_INTERNACIONALES
     if tipo == '06':
-        if not internacional and amex in ('', 'AMEX NACIONAL'):
+        if oficina != '0090' and amex in ('', 'AMEX NACIONAL'):
             return '017-VR. DEPOSITOS ELECTRONICOS NAL CONSIGNADOS'
-        if (internacional and amex != 'AMEX INTERNACIONAL') or (not internacional and amex == 'AMEX INTERNACIONAL'):
+        if (oficina == '0090' and amex != 'AMEX INTERNACIONAL') or (oficina != '0090' and amex == 'AMEX INTERNACIONAL'):
             return '017-VR. DEPOSITOS ELECTRONICOS INTERNACIONAL CONSIGNADOS'
     if tipo == '26':
-        if not internacional and amex in ('', 'AMEX NACIONAL'):
+        if oficina != '0090' and amex in ('', 'AMEX NACIONAL'):
             return '017-VR. REVERSIONES D.E. NACIONAL'
-        if (internacional or oficina == '0075') and amex in ('', 'AMEX INTERNACIONAL'):
+        if oficina in ('0090','0075') and amex in ('', 'AMEX INTERNACIONAL'):
             return '017-VR. REVERSIONES D.E. INTERNACIONAL'
-    if tipo == '02' and not internacional:
+    if tipo == '02' and oficina != '0090':
         return '017-VR. RET ATMs ADQUIRIENTES EN BBV NAL'
     return 'SIN_CLASIFICACION_AU'
 
