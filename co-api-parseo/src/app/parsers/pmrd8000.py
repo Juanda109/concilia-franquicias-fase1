@@ -244,7 +244,12 @@ class PMRD8000Parser(Parser):
                 continue
             # Fila de valores (con la etiqueta en la misma linea, ej. TOTAL, o
             # en la linea anterior, ej. ORIGINAL PAGOS).
-            detalle = (_sin_espaciado(etiqueta) if _es_espaciado(etiqueta) else etiqueta) if etiqueta else concepto
+            if not etiqueta:
+                detalle = concepto
+            elif _es_espaciado(etiqueta):
+                detalle = _sin_espaciado(etiqueta)
+            else:
+                detalle = etiqueta
             if seccion is None:
                 result.errors.append(RecordError(n, "SECCION", "FILA_SIN_SECCION",
                                                  "Fila de valores antes de cualquier seccion", limpio[:200]))
