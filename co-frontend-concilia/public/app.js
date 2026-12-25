@@ -2919,7 +2919,7 @@ function renderVistaMastercardPmd(cont) {
     return;
   }
   const t = d.totales || {};
-  const cuentasHoja = [...new Set(d.filas.map((f) => f.cuenta).filter((c) => c && c !== 'N/A' && c !== 'None'))].sort();
+  const cuentasHoja = [...new Set(d.filas.map((f) => f.cuenta).filter((c) => c && c !== 'N/A' && c !== 'None'))].sort((a, b) => a.localeCompare(b));
   cont.innerHTML = `
     <h3 class="section">Mastercard · Formato PMD</h3>
     <p class="muted">Fecha contable ${esc(d.fecha_contable || fechaConciliacion || '—')} · Jornada ${Number(d.id_jornada)} · Hoja ${esc(d.anotaciones?.hoja || 'REDEBAN MASTER')} de ${esc(d.anotaciones?.archivo || '—')} · Homologación ${esc(d.catalogo?.version || '')}</p>

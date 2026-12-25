@@ -24,7 +24,7 @@ function mdLinea(texto) {
 }
 
 function mdTabla(filas) {
-  const celdas = (f) => f.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const celdas = (f) => f.trim().replace(/(?:^\|)|(?:\|$)/g, '').split('|').map((c) => c.trim());
   const alineacion = celdas(filas[1]).map((c) => c.endsWith(':'));
   const fila = (f, etiqueta) => `<tr>${celdas(f).map((c, i) => `<${etiqueta}${alineacion[i] ? ' class="num"' : ''}>${mdLinea(c)}</${etiqueta}>`).join('')}</tr>`;
   return `<div class="chatTabla"><table><thead>${fila(filas[0], 'th')}</thead><tbody>${filas.slice(2).map((f) => fila(f, 'td')).join('')}</tbody></table></div>`;

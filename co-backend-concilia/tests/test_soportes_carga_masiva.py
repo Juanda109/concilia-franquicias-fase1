@@ -95,7 +95,7 @@ def test_visa_por_cuenta_y_concepto_en_orden():
         {"fila": 999, "cuenta": "000", "concepto": "NO EXISTE", "debito": "1", "credito": None},
     ])
     visa = libro["VISA"]
-    assert visa["B6"].value in (299095107, "299095107") and visa["F6"].value == 12.5 and visa["G6"].value is None
+    assert visa["B6"].value in (299095107, "299095107") and visa["F6"].value == pytest.approx(12.5) and visa["G6"].value is None
     assert visa["G16"].value == 1 and visa["G17"].value == 2
     assert resumen["visa"] == {"ubicadas": 3, "sin_ubicar": [999]}
 
