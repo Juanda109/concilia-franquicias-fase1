@@ -1566,17 +1566,26 @@ function abrirDetallePlantilla(fila) {
   renderDetalleCuenta({ ...base, concepto: pf.concepto, plantillaFila: fila });
 }
 
+function estadoFilaPlantillaCuenta(x, conValor) {
+  if (conValor) return x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula);
+  if (x.sinDevolucion) return TAG_SIN_DEVOLUCION;
+  return '<span class="tag info">Sin fuente automática</span>';
+}
+
+function creditoFilaPlantillaCuenta(x, conValor) {
+  if (x.g65?.valor != null) return `<i title="Candidato MPLS5434: no suma">${money(x.g65.valor)}</i>`;
+  return conValor ? money(x.credito) : '—';
+}
+
 function seccionPlantillaCuenta(f) {
   const filas = filasPlantillaActual.filter((x) => x.tipo === 'linea' && x.cuenta === f.cuenta);
   const html = filas.map((x) => {
     const conValor = x.fuente != null;
-    const estado = conValor
-      ? (x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula))
-      : x.sinDevolucion ? TAG_SIN_DEVOLUCION : '<span class="tag info">Sin fuente automática</span>';
+    const estado = estadoFilaPlantillaCuenta(x, conValor);
     const origen = [x.notaMotor, x.formula, x.nota].filter(Boolean).map(esc).join('<br>');
     const sel = x.fila === f.plantillaFila ? ' style="background:#fff8e1"' : '';
     return `<tr${sel}><td class="num">${x.fila}</td><td>${esc(x.concepto)}</td><td class="num">${conValor ? money(x.debito) : '—'}</td>
-      <td class="num">${x.g65?.valor != null ? `<i title="Candidato MPLS5434: no suma">${money(x.g65.valor)}</i>` : conValor ? money(x.credito) : '—'}</td>
+      <td class="num">${creditoFilaPlantillaCuenta(x, conValor)}</td>
       <td>${esc(x.g65 ? 'MPLS5434' : (x.fuente || ''))}</td><td>${x.g65 ? tagG65(x.g65) : estado}</td><td class="muted">${origen || '—'}</td></tr>`;
   }).join('');
   return `<div class="card section">
