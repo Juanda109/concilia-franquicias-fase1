@@ -367,11 +367,14 @@ function integralPanelHtml(vista = integralVistaActual()) {
   integralReiniciarSiCambioJornada();
   const cfg = INTEGRAL_VISTAS[vista];
   const a = integral.alcance;
+  const todaJornada = a === 'jornada';
+  const atribDeshabilitado = todaJornada ? 'disabled' : '';
+  const valorFiltro = todaJornada ? '' : esc(integral.filtro);
   const filtro = a === 'bloque'
     ? `<select id="integralFiltroBloque" class="select" onchange="integralCambiarFiltro(this.value)">${integralOpcionesBloque()}</select>`
-    : `<input id="integralFiltro" class="search" maxlength="100" autocomplete="off" ${a === 'jornada' ? 'disabled' : ''}
+    : `<input id="integralFiltro" class="search" maxlength="100" autocomplete="off" ${atribDeshabilitado}
         placeholder="${esc(cfg.placeholder[a] || 'Toda la jornada')}"
-        value="${a === 'jornada' ? '' : esc(integral.filtro)}" oninput="integralCambiarFiltro(this.value)">`;
+        value="${valorFiltro}" oninput="integralCambiarFiltro(this.value)">`;
   const subtitulo = vista === 'mastercard' ? 'Agente integral de conciliación · Mastercard' : 'Agente integral de conciliación';
   return `<details class="iaPanel" id="conciliaIntegral"${integral.abierto ? ' open' : ''} ontoggle="integral.abierto=this.open">
     <summary class="iaPanelHead"><span class="iaMarca" aria-hidden="true">✦</span>

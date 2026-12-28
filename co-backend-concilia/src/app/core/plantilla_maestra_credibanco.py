@@ -696,48 +696,57 @@ def _host(movimientos_host: Sequence[Mapping] | None, cuenta: str, campo: str) -
     return total, CALCULADO
 
 
-def _bloque_depositos(depo: Sequence[Mapping] | None, movimientos_host: Sequence[Mapping] | None) -> tuple[dict, dict]:
+def _agregar_tii(p_tasa: "_Pivote", tipo: str, amex: str, internacional: bool,
+                 valor_tasa: Decimal | None, tasa_incompleta: bool) -> None:
+    # Columna TII, solo tx 02/06/26 (en la tx 25 la "tasa" es el valor del
+    # movimiento): INTER si AMEX internacional u oficina internacional
+    # (0090/0092); si no, ASC solo cuando la tasa es distinta de cero.
+    if tipo not in TIPOS_TII:
+        return
+    amex_int = amex == "AMEX INTERNACIONAL"
+    if amex_int or internacional:
+        p_tasa.agregar(TII_INTER, valor_tasa, tasa_incompleta)
+    elif tasa_incompleta or valor_tasa is None or valor_tasa != 0:
+        p_tasa.agregar(TII_ASC, valor_tasa, tasa_incompleta)
+    if amex_int:
+        p_tasa.agregar(TII_AMEX_INT, valor_tasa, tasa_incompleta)
+
+
+def _pivotes_depo(depo: Sequence[Mapping]) -> tuple["_Pivote", "_Pivote", int]:
+    """Pivotes de la hoja 'td cuadre': total por concepto, TII y cantidad de retiros ATM."""
+    p_total, p_tasa = _Pivote(), _Pivote()
+    cantidad_atm = 0
+    for f in depo:
+        tipo = str(f.get("tipo_movimiento") or "").strip()
+        oficina = str(f.get("cod_oficina") or "").strip()
+        amex = str(f.get("amex_nacional") or "").strip().upper()
+        concepto = clasificar_depo(tipo, oficina, f.get("indicador_cash_back"), amex)
+        if concepto not in ("CONTROL_RESUMEN_EXCLUIDO", "SIN_CLASIFICACION_AU"):
+            p_total.agregar(concepto, _dec(f.get("valor_total_crudo"), "valor_total_crudo"),
+                            bool(_entero(f.get("valores_invalidos", 0))))
+        internacional = oficina in OFICINAS_INTERNACIONALES
+        _agregar_tii(p_tasa, tipo, amex, internacional,
+                     _dec(f.get("tasa_intercambio_cruda"), "tasa_intercambio_cruda"),
+                     bool(_entero(f.get("nulos_tasa", 0))))
+        if tipo in ("02", "42") and not internacional:
+            cantidad_atm += _entero(f.get("cantidad", 0))
+    return p_total, p_tasa, cantidad_atm
+
+
+def _buscadores_depo(depo: Sequence[Mapping] | None):
+    """(total(concepto), tasa(concepto), celda ATM); todo faltante si no hay DEPO."""
     if depo is None:
-        def total(_c: str) -> Celda:
+        def faltante(_c: str) -> Celda:
             return _faltante("DEPO")
-        def tasa(_c: str) -> Celda:
-            return _faltante("DEPO")
-        atm: Celda = _faltante("DEPO")
-    else:
-        p_total, p_tasa = _Pivote(), _Pivote()
-        cantidad_atm = 0
-        for f in depo:
-            tipo = str(f.get("tipo_movimiento") or "").strip()
-            oficina = str(f.get("cod_oficina") or "").strip()
-            amex = str(f.get("amex_nacional") or "").strip().upper()
-            concepto = clasificar_depo(tipo, oficina, f.get("indicador_cash_back"), amex)
-            if concepto not in ("CONTROL_RESUMEN_EXCLUIDO", "SIN_CLASIFICACION_AU"):
-                p_total.agregar(concepto, _dec(f.get("valor_total_crudo"), "valor_total_crudo"),
-                                bool(_entero(f.get("valores_invalidos", 0))))
-            valor_tasa = _dec(f.get("tasa_intercambio_cruda"), "tasa_intercambio_cruda")
-            tasa_incompleta = bool(_entero(f.get("nulos_tasa", 0)))
-            internacional = oficina in OFICINAS_INTERNACIONALES
-            # Columna TII, solo tx 02/06/26 (en la tx 25 la "tasa" es el valor del
-            # movimiento): INTER si AMEX internacional u oficina internacional
-            # (0090/0092); si no, ASC solo cuando la tasa es distinta de cero.
-            if tipo in TIPOS_TII:
-                if amex == "AMEX INTERNACIONAL" or internacional:
-                    p_tasa.agregar(TII_INTER, valor_tasa, tasa_incompleta)
-                elif tasa_incompleta or valor_tasa is None or valor_tasa != 0:
-                    p_tasa.agregar(TII_ASC, valor_tasa, tasa_incompleta)
-                if amex == "AMEX INTERNACIONAL":
-                    p_tasa.agregar(TII_AMEX_INT, valor_tasa, tasa_incompleta)
-            if tipo in ("02", "42") and not internacional:
-                cantidad_atm += _entero(f.get("cantidad", 0))
+        return faltante, faltante, _faltante("DEPO")
+    p_total, p_tasa, cantidad_atm = _pivotes_depo(depo)
+    atm = ((Decimal(cantidad_atm) * MULTIPLICADOR_ATM, CALCULADO) if cantidad_atm
+           else (None, "SIN_DATO_EXCEL_NA"))
+    return p_total.buscar, p_tasa.buscar, atm
 
-        def total(c: str) -> Celda:
-            return p_total.buscar(c)
 
-        def tasa(c: str) -> Celda:
-            return p_tasa.buscar(c)
-
-        atm = ((Decimal(cantidad_atm) * MULTIPLICADOR_ATM, CALCULADO) if cantidad_atm
-               else (None, "SIN_DATO_EXCEL_NA"))
+def _bloque_depositos(depo: Sequence[Mapping] | None, movimientos_host: Sequence[Mapping] | None) -> tuple[dict, dict]:
+    total, tasa, atm = _buscadores_depo(depo)
 
     restar = lambda a, b: a - b  # noqa: E731
     debe_nal, haber_nal = _host(movimientos_host, CUENTA_DEPO_NAL, "debe"), _host(movimientos_host, CUENTA_DEPO_NAL, "haber")
@@ -796,10 +805,10 @@ def _bloque_depositos(depo: Sequence[Mapping] | None, movimientos_host: Sequence
               formula="td cuadre!O4 = VLOOKUP(N4,G:H,2,0)*7460  (cantidad de retiros ATM x 7460)"),
     ]
     contabilidad = {
-        "cuenta_838_debe": None if debe_nal[0] is None else str(debe_nal[0]),
-        "cuenta_838_haber": None if haber_nal[0] is None else str(haber_nal[0]),
-        "cuenta_839_debe": None if debe_int[0] is None else str(debe_int[0]),
-        "cuenta_839_haber": None if haber_int[0] is None else str(haber_int[0]),
+        "cuenta_838_debe": _valor(debe_nal),
+        "cuenta_838_haber": _valor(haber_nal),
+        "cuenta_839_debe": _valor(debe_int),
+        "cuenta_839_haber": _valor(haber_int),
         "fuente": "HA22, centro 17 (hoja 'datos contabilidad')",
     }
     return _bloque("TOTAL_DEPOSITOS_ELECTRONICOS", "Total depositos electronicos", 122, filas), contabilidad
