@@ -29,6 +29,54 @@ def _cargar_catalogo() -> dict:
     return catalogo
 
 
+def _seleccionar_batch(todas: list[dict]) -> dict:
+    """Un listado batch con mas de un archivo procesado es ambiguo: no se usa."""
+    batch = {}
+    for t in TIPOS_BATCH:
+        ok = [f for f in todas if f["tipo_archivo"] == t and f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK]
+        if len(ok) == 1:
+            batch[t] = ok[0]
+    return batch
+
+
+def _procesados(filas_archivo: list[dict], batch: dict) -> dict[str, list[int]]:
+    procesados: dict[str, list[int]] = {}
+    ok = [f for f in filas_archivo if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK]
+    for f in ok + list(batch.values()):
+        procesados.setdefault(f["tipo_archivo"], []).append(f["id_archivo"])
+    return procesados
+
+
+def _leer_batch(cur, batch: dict):
+    """Devuelve (incidencias PMPD1322, filas PMRD8000); None si el listado no esta."""
+    incidencias_pmpd1322 = pmrd8000 = None
+    if "PMPD1322" in batch:
+        cur.execute(
+            """SELECT i.numero_linea, i.codigo_incidencia, o.importe, o.fecha_operacion,
+                      SUBSTRING(i.numero_tarjeta FROM '^[0-9]{6}') AS bin
+               FROM CON_PMPD1322_INCIDENCIA i
+               JOIN CON_PMPD1322_OPERACION o ON o.id_incidencia = i.id_pmpd1322_incidencia
+               WHERE i.id_archivo=%s ORDER BY i.numero_linea""",
+            (batch["PMPD1322"]["id_archivo"],))
+        incidencias_pmpd1322 = cur.fetchall()
+    if "PMRD8000" in batch:
+        cur.execute(
+            """SELECT numero_linea, seccion, detalle, numero_registros, valor_operaciones, valor_propinas,
+                      valor_iva, valor_total, valor_descuento, valor_intercambio
+               FROM CON_PMRD8000_RESULTADO WHERE id_archivo=%s ORDER BY numero_linea""",
+            (batch["PMRD8000"]["id_archivo"],))
+        pmrd8000 = cur.fetchall()
+    return incidencias_pmpd1322, pmrd8000
+
+
+def _estado_archivo(f: dict) -> str:
+    return "PROCESADO" if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK else f["estado_procesamiento"]
+
+
+def _id_batch(batch: dict, tipo: str):
+    return batch[tipo]["id_archivo"] if tipo in batch else None
+
+
 class CierreCredibancoRepository:
     def __init__(self, conn):
         self.conn = conn
@@ -55,40 +103,17 @@ class CierreCredibancoRepository:
             )
             todas = cur.fetchall()
             filas_archivo = [f for f in todas if f["tipo_archivo"] in TIPOS]
-            # Un listado batch con mas de un archivo procesado es ambiguo: no se usa.
-            batch = {}
-            for t in TIPOS_BATCH:
-                ok = [f for f in todas if f["tipo_archivo"] == t and f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK]
-                if len(ok) == 1:
-                    batch[t] = ok[0]
-            procesados: dict[str, list[int]] = {}
-            for f in [f for f in filas_archivo if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK] + list(batch.values()):
-                procesados.setdefault(f["tipo_archivo"], []).append(f["id_archivo"])
+            batch = _seleccionar_batch(todas)
+            procesados = _procesados(filas_archivo, batch)
             cobertura = leer_cobertura(self.conn, procesados)["archivos"]
-            incidencias_pmpd1322 = pmrd8000 = None
-            if "PMPD1322" in batch:
-                cur.execute(
-                    """SELECT i.numero_linea, i.codigo_incidencia, o.importe, o.fecha_operacion,
-                              SUBSTRING(i.numero_tarjeta FROM '^[0-9]{6}') AS bin
-                       FROM CON_PMPD1322_INCIDENCIA i
-                       JOIN CON_PMPD1322_OPERACION o ON o.id_incidencia = i.id_pmpd1322_incidencia
-                       WHERE i.id_archivo=%s ORDER BY i.numero_linea""",
-                    (batch["PMPD1322"]["id_archivo"],))
-                incidencias_pmpd1322 = cur.fetchall()
-            if "PMRD8000" in batch:
-                cur.execute(
-                    """SELECT numero_linea, seccion, detalle, numero_registros, valor_operaciones, valor_propinas,
-                              valor_iva, valor_total, valor_descuento, valor_intercambio
-                       FROM CON_PMRD8000_RESULTADO WHERE id_archivo=%s ORDER BY numero_linea""",
-                    (batch["PMRD8000"]["id_archivo"],))
-                pmrd8000 = cur.fetchall()
+            incidencias_pmpd1322, pmrd8000 = _leer_batch(cur, batch)
             archivos = [
                 {
                     "id_archivo": f["id_archivo"],
                     "tipo_archivo": f["tipo_archivo"],
                     "fecha_contable": jornada["fecha_contable"],
-                    "estado_archivo": "PROCESADO" if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK else f["estado_procesamiento"],
-                    "estado_insumo": "PROCESADO" if f["estado_procesamiento"] == ESTADO_PROCESAMIENTO_OK else f["estado_procesamiento"],
+                    "estado_archivo": _estado_archivo(f),
+                    "estado_insumo": _estado_archivo(f),
                 }
                 for f in filas_archivo
             ]
@@ -247,8 +272,8 @@ class CierreCredibancoRepository:
             reglas_cruce=catalogo.get("reglas_cruce", ()),
             cobertura=cobertura,
             incidencias_pmpd1322=incidencias_pmpd1322,
-            id_pmpd1322=batch["PMPD1322"]["id_archivo"] if "PMPD1322" in batch else None,
+            id_pmpd1322=_id_batch(batch, "PMPD1322"),
             pmrd8000=pmrd8000,
-            id_pmrd8000=batch["PMRD8000"]["id_archivo"] if "PMRD8000" in batch else None,
+            id_pmrd8000=_id_batch(batch, "PMRD8000"),
             cmi_ha22=cmi_ha22,
         )
