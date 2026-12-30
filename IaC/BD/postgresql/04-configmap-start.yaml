@@ -1,0 +1,41 @@
+# Script que la imagen rhel9/postgresql-15 ejecuta (source) en cada arranque,
+# con el servidor ya levantado y como superusuario local, desde
+# /opt/app-root/src/postgresql-start.
+#
+# Crea o actualiza el usuario de base de datos del Agente IA (hallazgo H-01):
+# sin superusuario, sin crear bases ni roles, con default_transaction_read_only
+# y limite de conexiones. No le da permisos sobre tablas: el SELECT sobre las
+# tablas que lee el agente lo otorga el paso de migracion del backend
+# (initContainer migrar-esquema), que es quien conoce la lista.
+#
+# Si AGENTE_DB_USER o AGENTE_DB_PASSWORD no estan en postgresql-secret, no hace
+# nada. Cambiar la clave en el secret y reiniciar PostgreSQL la actualiza.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: concilia-postgres-start
+  labels:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/part-of: concilia-franquicias
+data:
+  10-usuario-agente.sh: |
+    if [ -z "${AGENTE_DB_USER:-}" ] || [ -z "${AGENTE_DB_PASSWORD:-}" ]; then
+      echo "usuario-agente: AGENTE_DB_USER/AGENTE_DB_PASSWORD no definidos; se omite"
+    elif [ "$AGENTE_DB_USER" = "$POSTGRESQL_USER" ] || [ "$AGENTE_DB_USER" = "postgres" ]; then
+      echo "usuario-agente: AGENTE_DB_USER no puede ser $AGENTE_DB_USER; se omite"
+    else
+      # Valores como variables de psql (:'x' literal, :"x" identificador):
+      # nunca se pegan en el SQL.
+      psql -v ON_ERROR_STOP=1 -X -q \
+        -v usr="$AGENTE_DB_USER" -v pw="$AGENTE_DB_PASSWORD" -v db="$POSTGRESQL_DATABASE" <<'SQL' \
+        && echo "usuario-agente: $AGENTE_DB_USER listo (solo lectura)" \
+        || echo "usuario-agente: ERROR al crear o actualizar $AGENTE_DB_USER"
+    SELECT format('CREATE ROLE %I', :'usr')
+     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'usr') \gexec
+    ALTER ROLE :"usr" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
+      NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 10 PASSWORD :'pw';
+    ALTER ROLE :"usr" SET default_transaction_read_only = on;
+    ALTER ROLE :"usr" SET statement_timeout = '25s';
+    GRANT CONNECT ON DATABASE :"db" TO :"usr";
+    SQL
+    fi

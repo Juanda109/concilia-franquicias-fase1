@@ -1,7 +1,10 @@
 """Herramientas del agente: todas de solo lectura.
 
-Cada llamada abre su transaccion READ ONLY con tiempo maximo, asi que ni un
-error de programacion aqui puede modificar datos.
+Cada llamada se conecta con el usuario de base de datos del agente, que solo
+tiene SELECT sobre las tablas de acceso_bd.TABLAS_LECTURA (hallazgo H-01): la
+base rechaza cualquier escritura aunque una herramienta tuviera un error de
+programacion. Ademas la transaccion es READ ONLY y tiene tiempo maximo, pero
+eso solo es una segunda barrera: SET TRANSACTION READ WRITE la revierte.
 """
 from __future__ import annotations
 
@@ -10,17 +13,18 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Literal
 
+import psycopg
 from psycopg import Error as ErrorBD
 from pydantic import Field, ValidationError
 
 from app.agente import consultas, resumen
+from app.agente.acceso_bd import SinConexionAgente, url_agente
 from app.agente.consultas import ConsultaInsumo, Entrada, Insumo
 from app.agente.enmascarar import limpiar
 from app.core.nombres_archivo import fecha_esperada_archivo, formato_esperado
 from app.repositories.cierre_credibanco import CierreCredibancoRepository, _cargar_catalogo
 from app.repositories.cierre_redeban import CierreRedebanRepository
 from app.repositories.conciliacion_visa import ConciliacionVisaRepository
-from app.repositories.database import connection
 
 MAX_CARACTERES = 40_000
 LIMITE_LISTA = 60
@@ -28,7 +32,7 @@ LIMITE_LISTA = 60
 
 @contextmanager
 def conexion_lectura():
-    with connection() as c:
+    with psycopg.connect(url_agente()) as c:
         c.read_only = True
         c.execute("SET LOCAL statement_timeout = '25s'")
         yield c
@@ -228,6 +232,9 @@ def ejecutar(nombre: str, entrada: dict) -> tuple[str, bool]:
             f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in exc.errors()), True
     except ValueError as exc:
         return enmascarar_error(exc), True
+    except SinConexionAgente:
+        return ("El agente no tiene configurado su usuario de base de datos de solo lectura; "
+                "no se pudo consultar."), True
     except ErrorBD as exc:
         # El mensaje del driver puede repetir valores: solo se devuelve el tipo.
         return f"La base de datos rechazo la consulta ({type(exc).__name__}). Revise tipos y filtros.", True
