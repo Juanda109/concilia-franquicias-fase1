@@ -166,61 +166,58 @@ mismo patrón validado en `pqrs` para MinIO bajo la SCC `restricted` de OKD —
 ya no es un riesgo sin confirmar, como se había dejado documentado
 originalmente.
 
-## Paso 0 — ConfigMap del DDL/seed de Postgres (fuera de kustomize)
+## Esquema de la base de datos (automático en cada despliegue)
 
-`BD/postgresql/02-deployment.yaml` monta un ConfigMap
-`concilia-postgres-initdb` con el DDL de las 21 tablas y el seed de los 12
-insumos esperados. Kustomize no puede generarlo automáticamente porque
-bloquea por seguridad referenciar archivos fuera de esta carpeta
-(`../database/*.sql`), así que se crea aparte, **antes** de aplicar el resto:
+La estructura de PostgreSQL la deja al día el initContainer `migrar-esquema`
+del deployment `co-backend-concilia`, cada vez que se crea un pod: ambiente
+nuevo, despliegue de una versión nueva o reinicio. Usa la misma imagen del
+backend (`python -m app.core.migraciones /sql`) y los `.sql` del ConfigMap
+`concilia-postgres-initdb` (`BD/postgresql/00-configmap-initdb.yaml`).
+
+Qué hace, bajo un `pg_advisory_lock` para que las dos réplicas no migren a la vez:
+
+1. Crea las tablas que falten (los `CREATE TABLE` del DDL consolidado).
+2. Si `CON_INSUMO_ESPERADO` o los BINES de canje están vacíos, carga su seed.
+3. Aplica en orden las migraciones `database/migrations/VNN__*.sql` que no estén
+   en `CON_ESQUEMA_VERSION` y registra cada una con su SHA-256. En una base
+   nueva las registra como `BASE`, porque el DDL consolidado ya las incluye.
+4. Corre el DDL consolidado completo (índices).
+
+Si algo falla, el initContainer termina con error, el pod nuevo no arranca y
+los pods anteriores siguen atendiendo. El motivo queda en
+`oc logs <pod> -c migrar-esquema`.
+
+### Al cambiar la base de datos
+
+1. Crear `database/migrations/VNN__descripcion.sql` con el número siguiente.
+   Debe ser **idempotente** (`IF NOT EXISTS`, `ON CONFLICT`, `WHERE NOT EXISTS`)
+   y **compatible con la versión anterior** del backend, que sigue atendiendo
+   durante el despliegue (agregar columnas o tablas, no renombrar ni borrar en
+   el mismo paso).
+2. Reflejar el cambio en `database/00_concilia_fase1_ddl_21_tablas.sql` (y en
+   `database/ddl/`), para que un ambiente nuevo nazca igual.
+3. Regenerar el ConfigMap desde la raíz del repositorio:
+
+   ```bash
+   python IaC/BD/postgresql/generar_configmap_initdb.py
+   ```
+
+   `python IaC/BD/postgresql/generar_configmap_initdb.py --check` falla si el
+   ConfigMap no coincide con `database/` (lo corre el pipeline).
+4. Construir la imagen del backend y subir la misma etiqueta en el contenedor
+   `backend` y en el initContainer `migrar-esquema`.
+5. Aplicar el ConfigMap antes que el deployment (`oc apply -k IaC/` aplica los dos).
+
+Nunca editar una migración ya aplicada: el ejecutor no la vuelve a correr y
+deja una advertencia en el log. Para corregirla, crear una migración nueva.
+
+Verificar en el clúster:
 
 ```bash
-oc create configmap concilia-postgres-initdb \
-  --from-file=../database/00_concilia_fase1_ddl_21_tablas.sql \
-  --from-file=../database/22_seed_insumos_esperados.sql \
-  --from-file=../database/23_seed_bines_canje.sql
+oc logs deploy/co-backend-concilia -c migrar-esquema
+oc exec deploy/co-db-concilia -- bash -c \
+  'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -c "SELECT version, archivo, modo, fecha_aplicacion FROM con_esquema_version ORDER BY version"'
 ```
-
-`23_seed_bines_canje.sql` es el catálogo BIN→TIPO_TARJETA (`CON_PARAMETRO_BIN_RED`)
-que usan `CAETParser`/`CANTParser` — sin él, **todas** las filas de CAET/CANT
-quedan sin clasificar (`TIPO=""`) y el filtro de persistencia las descarta
-todas, sin ningún error visible (0 registros procesados, estado "Procesado").
-Si ya tenés el ConfigMap creado sin este archivo, agregalo y corré el paso
-0.5 de abajo para el seed de BINES puntualmente.
-
-Si cambia el DDL, hay que recrear este ConfigMap (`oc create ... --dry-run=client -o yaml | oc apply -f -`)
-y reiniciar el pod de postgres para que un volumen ya inicializado no lo ignore.
-
-## Paso 0.5 — Ejecutar el DDL/seed a mano (verificado en clúster real)
-
-El ConfigMap se monta en `/opt/app-root/src/postgresql-init` dentro del pod,
-pero **la imagen `registry.redhat.io/rhel9/postgresql-15` no tiene ningún
-hook que auto-ejecute ese contenido** al arrancar (a diferencia de la
-imagen S2I `openshift/postgresql` que se intentó usar originalmente, pero
-que no resulta alcanzable en este clúster — ver el comentario en
-`BD/postgresql/02-deployment.yaml`). Confirmado en clúster: los `.sql`
-llegan montados, pero la base de datos queda vacía tras el primer arranque.
-
-Hay que correrlo a mano, **una vez**, después de que el pod de postgres
-esté `Ready` (usa los archivos que ya están montados dentro del propio pod,
-no hace falta copiar nada):
-
-```bash
-oc exec deploy/co-db-concilia -o jsonpath='{.metadata.namespace}' # confirma tu namespace si tienes dudas
-
-oc exec deploy/co-db-concilia -- bash -c \
-  'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/00_concilia_fase1_ddl_21_tablas.sql'
-oc exec deploy/co-db-concilia -- bash -c \
-  'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/22_seed_insumos_esperados.sql'
-oc exec deploy/co-db-concilia -- bash -c \
-  'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/23_seed_bines_canje.sql'
-
-# Verificar (debe listar 21 tablas):
-oc exec deploy/co-db-concilia -- bash -c 'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -c "\dt"'
-```
-
-Hay que repetir este paso cada vez que el PVC de postgres se borre/recree
-desde cero (por ejemplo, si se reinicializa el ambiente).
 
 ## Variables pendientes de resolver
 
