@@ -34,7 +34,7 @@ from app.core.soportes_carga_masiva import nombre_descarga as nombre_soportes
 from app.repositories.soportes import SoportesRepository
 from pydantic import BaseModel, Field
 from app.clients import minio_client
-from app.clients.parseo_client import parsear
+from app.core.procesamiento_carga import borrar_de_minio, procesar_en_segundo_plano
 
 # Sin esto, logger.info/debug de los modulos de la app (ej. app.auth.oidc) no
 # tienen handler propio y Python los descarta silenciosamente: uvicorn solo
@@ -293,53 +293,12 @@ def eliminar_archivo(id_archivo:int,request:Request):
         if datos['nombreArchivo']:
             _,fecha_contable=JornadaRepository(c).resumen(datos['idJornada'])
             minio_key=f"{fecha_contable.isoformat()}/{datos['tipoInsumo']}/{id_archivo}_{datos['nombreArchivo']}"
-            try:
-                minio_client.eliminar(minio_key)
-            except Exception:
-                # remove_object no falla si la llave no existe (un rechazo al
-                # subir nunca llega a crear el objeto real); lo que sí puede
-                # fallar es la conexión a MinIO, y eso no debe tumbar el
-                # borrado del registro - pero sí queda logueado para no
-                # perder de vista objetos huérfanos en el bucket.
-                # Saltos de línea fuera: el nombre del archivo lo da el usuario
-                # y no debe poder fabricar líneas falsas en el log.
-                logger.warning(
-                    "No se pudo eliminar %s de MinIO",
-                    minio_key.replace('\r', '').replace('\n', ''), exc_info=True
-                )
+            borrar_de_minio(minio_key)
         ContentRepository(c).delete(datos['tipoInsumo'],id_archivo)
         ArchivoRepo(c).eliminar_carga(id_archivo)
         TrazabilidadRepository(c).add(id_archivo,datos['estadoRecepcion'],'No recibido','ELIMINACION_ARCHIVO',
             datos['correlationId'],request.state.usuario,{'nombreArchivoEliminado':datos['nombreArchivo']})
     return {'idArchivo':id_archivo,'estado':'ELIMINADO'}
-
-def _procesar_en_segundo_plano(id_archivo:int,tipo_insumo:str,minio_key:str,correlation_id:str):
-    """El parseo puede tardar minutos en archivos grandes (inserta registro a
-    registro); parseo va marcando ESTADO_PROCESAMIENTO/REGISTROS_PROCESADOS por
-    su cuenta a medida que avanza (ver ParseoOrchestrator), y el front hace
-    polling de GET /api/v1/jornadas/{idJornada} en vez de esperar esta llamada.
-    Hay que cubrir dos casos en que parseo no deja la fila en un estado final:
-    (1) ni siquiera llega a tocarla (no alcanzable, tipo no soportado) -> acá
-    llega como HTTPException; (2) responde 200 pero con un error interno que
-    ocurrió DESPUÉS de marcar "Procesando" y ANTES de la actualización final
-    (ver orchestrator.py) -> el cuerpo trae estadoProcesamiento="Error" pero
-    la fila se queda en "Procesando" si no se revisa esto explícitamente."""
-    try:
-        resultado=parsear(id_archivo,tipo_insumo,minio_key,correlation_id)
-        if resultado.get('estadoProcesamiento')=='Error':
-            errores=resultado.get('errores',[])
-            motivo='; '.join(e.get('mensaje','') for e in errores) or 'Error de procesamiento'
-            with connection() as c:
-                if errores and all(e.get('codigo')=='ERROR_PROCESAMIENTO' for e in errores):
-                    # Excepción interna: parseo responde un mensaje genérico y, si
-                    # alcanzó a marcar la fila, ya dejó ahí el motivo detallado; no
-                    # se pisa, solo se cierra la fila si quedó en "Procesando".
-                    ArchivoRepo(c).marcar_error_si_en_curso(id_archivo,motivo)
-                else:
-                    ArchivoRepo(c).update_state(id_archivo,'ESTADO_PROCESAMIENTO','Error',motivo)
-    except HTTPException as exc:
-        with connection() as c:
-            ArchivoRepo(c).update_state(id_archivo,'ESTADO_PROCESAMIENTO','Error',str(exc.detail))
 
 @app.post('/api/v1/jornadas/{id_jornada}/archivos')
 def cargar_archivo_original(id_jornada:int,background_tasks:BackgroundTasks,request:Request,idArchivo:int=Form(...),archivo:UploadFile=File(...),
@@ -388,7 +347,7 @@ def cargar_archivo_original(id_jornada:int,background_tasks:BackgroundTasks,requ
     minio_key=f"{fecha_contable_iso}/{tipo_insumo}/{idArchivo}_{nombre_archivo}"
     minio_client.subir(minio_key,archivo.file.read())
 
-    background_tasks.add_task(_procesar_en_segundo_plano,idArchivo,tipo_insumo,minio_key,correlation_id)
+    background_tasks.add_task(procesar_en_segundo_plano,idArchivo,tipo_insumo,minio_key,correlation_id)
 
     return {
         "idSolicitud":str(uuid.uuid4()),"idJornada":id_jornada,"idArchivo":idArchivo,
