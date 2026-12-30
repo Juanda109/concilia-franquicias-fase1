@@ -1,5 +1,7 @@
 import uuid
 
+from psycopg import sql
+
 
 def _acciones_permitidas(estado_recepcion, estado_procesamiento):
     acciones = []
@@ -34,12 +36,14 @@ class ArchivoRepository:
         allowed = {"ESTADO_RECEPCION", "ESTADO_PROCESAMIENTO"}
         if field not in allowed:
             raise ValueError(field)
-        # nosec B608 - `field` ya se validó contra `allowed` (línea 35),
-        # nunca llega aquí un valor fuera de ese whitelist.
-        self.conn.execute(
-            f"UPDATE CON_ARCHIVO_CARGA SET {field}=%s,MOTIVO_ESTADO=%s,"
-            f"FECHA_CAMBIO_ESTADO=CURRENT_TIMESTAMP WHERE ID_ARCHIVO=%s",
-            (value, motivo, id_archivo))
+        # La columna se compone con sql.Identifier (no con f-string) ademas de
+        # validarse contra la lista blanca; en minuscula porque las tablas se
+        # crearon sin comillas y Postgres guarda los nombres en minuscula.
+        consulta = sql.SQL(
+            "UPDATE CON_ARCHIVO_CARGA SET {}=%s,MOTIVO_ESTADO=%s,"
+            "FECHA_CAMBIO_ESTADO=CURRENT_TIMESTAMP WHERE ID_ARCHIVO=%s"
+        ).format(sql.Identifier(field.lower()))
+        self.conn.execute(consulta, (value, motivo, id_archivo))
 
     def marcar_error_si_en_curso(self, id_archivo, motivo):
         """Pasa a Error solo si la fila no quedó ya en Error (conserva el motivo

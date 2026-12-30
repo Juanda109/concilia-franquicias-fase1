@@ -24,7 +24,7 @@ function clearOidcReturn() {
 
 function base64Url(bytes) {
   return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''); // en base64 '=' solo aparece como relleno final
 }
 
 async function redirectToLogin() {
@@ -184,18 +184,9 @@ el('logoutButton').addEventListener('click', async () => {
   }
 });
 
+const fechaInput = el('fecha');
 const tblArchivos = el('tblArchivos');
 const tblMeta = el('tblMeta');
-const rangoTrigger = el('rangoTrigger');
-const rangoTexto = el('rangoTexto');
-const rangoPopover = el('rangoPopover');
-const rangoMesAnterior = el('rangoMesAnterior');
-const rangoMesSiguiente = el('rangoMesSiguiente');
-const rangoMesLabel = el('rangoMesLabel');
-const rangoDiasLabel = el('rangoDiasLabel');
-const rangoGrid = el('rangoGrid');
-const rangoAyuda = el('rangoAyuda');
-const rangoHoy = el('rangoHoy');
 const drawer = el('drawer');
 const drawerContent = el('drawerContent');
 const toastEl = el('toast');
@@ -352,11 +343,12 @@ async function checkHealth() {
   }
 }
 
-// ---- Insumos: una sola fecha contable -> jornada (backend) ----
-// El backend sigue exponiendo GET /jornadas?fechaDesde&fechaHasta (acepta
-// un rango), pero el frontend ya solo permite elegir un día: se consulta
-// siempre con fechaDesde == fechaHasta == fechaContableSel.
+// ---- Insumos: Fecha contable -> jornada (backend) ----
+// La fecha contable ya no se deriva de una fecha de conciliación: el
+// calendario selecciona la fecha contable directamente, 1:1 con la jornada.
 let idJornadaActiva = null;
+// Jornada completa de la fecha elegida en Insumos (fecha, estado, insumos):
+// Conciliación la usa para su tarjeta de fecha y las evidencias de origen.
 let jornadaActual = null;
 
 function _renderJornada(d) {
@@ -365,23 +357,18 @@ function _renderJornada(d) {
   renderTablaInsumos(d.insumos);
 }
 
-async function cargarPorFecha() {
+async function cargarPorFechaContable() {
   try {
-    const r = await apiFetch(`${API}/jornadas?fechaDesde=${encodeURIComponent(fechaContableSel)}&fechaHasta=${encodeURIComponent(fechaContableSel)}`);
+    const r = await apiFetch(`${API}/jornadas?fechaContable=${encodeURIComponent(fechaInput.value)}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
-    jornadaActual = d.jornadas[0] ?? null;
-    idJornadaActiva = jornadaActual ? jornadaActual.idJornada : null;
-    if (jornadaActual) _renderJornada(jornadaActual);
-    else {
-      tblArchivos.innerHTML = `<tr><td colspan="8" class="muted">Sin jornada para esta fecha.</td></tr>`;
-      actualizarHero(null);
-    }
+    idJornadaActiva = d.idJornada;
+    jornadaActual = d;
+    _renderJornada(d);
   } catch (e) {
-    jornadaActual = null;
     idJornadaActiva = null;
-    tblArchivos.innerHTML = `<tr><td colspan="8" class="muted">Error consultando la fecha: ${e.message}</td></tr>`;
-    actualizarHero(null);
+    jornadaActual = null;
+    tblArchivos.innerHTML = `<tr><td colspan="8" class="muted">Error consultando la jornada: ${e.message}</td></tr>`;
   }
 }
 
@@ -631,12 +618,14 @@ function mensajeErrorCarga(detalle) {
   // El backend a veces manda solo el código ("CARGA_NO_PERMITIDA") y a veces
   // "CODIGO: resto del mensaje" (ej. FECHA_NO_COINCIDE_CON_ARCHIVO) — hay que
   // detectar ambas formas antes de intentar traducir.
+  // Se separa con indexOf en vez de un regex con \s* seguido de .* (backtracking
+  // super-lineal señalado por SonarQube).
   const texto = detalle || '';
   const sep = texto.indexOf(':');
-  const prefijo = sep === -1 ? '' : texto.slice(0, sep);
-  const esCodigo = prefijo !== '' && /^[A-Z_]+$/.test(prefijo);
-  const codigo = esCodigo ? prefijo : texto.trim();
-  const resto = esCodigo ? texto.slice(sep + 1).trimStart() : detalle;
+  const prefijo = sep > 0 ? texto.slice(0, sep) : '';
+  const conCodigo = /^[A-Z_]+$/.test(prefijo);
+  const codigo = conCodigo ? prefijo : texto.trim();
+  const resto = conCodigo ? texto.slice(sep + 1).trimStart() : detalle;
   if (codigo === 'FECHA_NO_COINCIDE_CON_ARCHIVO') {
     // PMD y VSS traen la fecha del dia anterior: el backend agrega
     // "(jornada AAAA-MM-DD)" cuando la fecha esperada no es la de la jornada.
@@ -647,10 +636,21 @@ function mensajeErrorCarga(detalle) {
     if (mm) return `El archivo «${mm[1]}» corresponde al ${fechaDDMMAAAA(mm[2])}, pero esta jornada es del ${fechaDDMMAAAA(mm[3])}.`;
   }
   if (codigo === 'NOMBRE_ARCHIVO_INVALIDO') {
-    const mm = /el archivo (.+) no cumple la estructura esperada para ([^.]+)\.?(?:\s*Formato esperado:\s*(.+))?$/.exec(resto);
-    if (mm) {
-      const base = `El nombre «${mm[1]}» no tiene la estructura que se espera para ${nombreInsumo(mm[2])}.`;
-      return mm[3] ? `${base} Formato esperado: ${mm[3]}` : base;
+    // "el archivo X no cumple la estructura esperada para TIPO. Formato esperado: F"
+    // Se parte con indexOf (sin regex) para evitar backtracking super-lineal.
+    const INICIO = 'el archivo ';
+    const MARCA = ' no cumple la estructura esperada para ';
+    const FORMATO = 'Formato esperado:';
+    const i = resto.indexOf(MARCA);
+    if (resto.startsWith(INICIO) && i > INICIO.length) {
+      const nombre = resto.slice(INICIO.length, i);
+      let cola = resto.slice(i + MARCA.length);
+      let formato = '';
+      const j = cola.indexOf(FORMATO);
+      if (j >= 0) { formato = cola.slice(j + FORMATO.length).trim(); cola = cola.slice(0, j); }
+      const tipo = cola.split('.')[0].trim();
+      const base = `El nombre «${nombre}» no tiene la estructura que se espera para ${nombreInsumo(tipo)}.`;
+      return formato ? `${base} Formato esperado: ${formato}` : base;
     }
   }
   if (codigo === 'CARGA_NO_PERMITIDA') return 'Este insumo ya no admite carga manual en este momento.';
@@ -735,94 +735,19 @@ el('uploadFileHidden').addEventListener('change', (e) => {
   pendingIdArchivoUpload = null;
 });
 
-// Se puede elegir cualquier fecha contable (un solo día, no un rango) para
-// CONSULTAR y tambien para CARGAR/ELIMINAR archivos (dias anteriores
-// incluidos, sin restriccion) - lo unico que sigue bloqueado es seleccionar
-// una fecha futura, en el calendario propio (sin dependencias externas).
+// Se puede elegir cualquier fecha contable para CONSULTAR y tambien para
+// CARGAR/ELIMINAR archivos (dias anteriores incluidos, sin restriccion) -
+// lo unico que sigue bloqueado es seleccionar una fecha futura.
 const HOY_ISO = toISO(new Date());
-let fechaContableSel = HOY_ISO;
-let rangoMesVista = fromISO(HOY_ISO);
-rangoMesVista.setDate(1);
-
-function fromISO(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function formatoFechaCorta(iso) {
-  return fromISO(iso).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-function actualizarTextoRango() {
-  rangoTexto.textContent = formatoFechaCorta(fechaContableSel);
-}
-
-function diasDelMes(mesVista) {
-  const primero = new Date(mesVista.getFullYear(), mesVista.getMonth(), 1);
-  const diaSemana = (primero.getDay() + 6) % 7; // 0 = lunes, calendario arranca en lunes
-  const inicioGrid = new Date(primero);
-  inicioGrid.setDate(primero.getDate() - diaSemana);
-  return Array.from({ length: 42 }, (_, i) => {
-    const d = new Date(inicioGrid);
-    d.setDate(inicioGrid.getDate() + i);
-    return d;
-  });
-}
-
-function renderRangoCalendario() {
-  rangoMesLabel.textContent = rangoMesVista.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
-  rangoGrid.innerHTML = diasDelMes(rangoMesVista).map((d) => {
-    const iso = toISO(d);
-    const futura = iso > HOY_ISO;
-    const clases = ['rangoDia'];
-    if (d.getMonth() !== rangoMesVista.getMonth()) clases.push('fueraDeMes');
-    if (iso === fechaContableSel) clases.push('extremo');
-    return `<button type="button" class="${clases.join(' ')}" data-iso="${iso}" ${futura ? 'disabled' : ''}>${d.getDate()}</button>`;
-  }).join('');
-  rangoGrid.querySelectorAll('.rangoDia').forEach((btn) => {
-    btn.addEventListener('click', () => seleccionarFechaContable(btn.dataset.iso));
-  });
-}
-
-function seleccionarFechaContable(iso) {
-  if (iso > HOY_ISO) return; // ya viene disabled; verificación extra por si acaso
-  fechaContableSel = iso;
-  actualizarTextoRango();
-  cerrarRangoPopover();
-  void cargarPorFecha();
-}
-
-function abrirRangoPopover() {
-  rangoMesVista = fromISO(fechaContableSel);
-  rangoMesVista.setDate(1);
-  renderRangoCalendario();
-  rangoPopover.hidden = false;
-  rangoTrigger.setAttribute('aria-expanded', 'true');
-}
-
-function cerrarRangoPopover() {
-  rangoPopover.hidden = true;
-  rangoTrigger.setAttribute('aria-expanded', 'false');
-}
-
-rangoDiasLabel.innerHTML = ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => `<span>${d}</span>`).join('');
-actualizarTextoRango();
-rangoTrigger.addEventListener('click', () => {
-  if (rangoPopover.hidden) abrirRangoPopover(); else cerrarRangoPopover();
-});
-document.addEventListener('click', (e) => {
-  if (!rangoPopover.hidden && !rangoPopover.contains(e.target) && !rangoTrigger.contains(e.target)) cerrarRangoPopover();
-});
-rangoMesAnterior.addEventListener('click', () => {
-  rangoMesVista.setMonth(rangoMesVista.getMonth() - 1);
-  renderRangoCalendario();
-});
-rangoMesSiguiente.addEventListener('click', () => {
-  rangoMesVista.setMonth(rangoMesVista.getMonth() + 1);
-  renderRangoCalendario();
-});
-rangoHoy.addEventListener('click', () => {
-  seleccionarFechaContable(HOY_ISO);
+fechaInput.value = HOY_ISO;
+fechaInput.max = HOY_ISO; // bloquea fechas futuras en el selector nativo; sin min, los días anteriores siguen disponibles
+fechaInput.addEventListener('change', () => {
+  if (fechaInput.value > HOY_ISO) {
+    fechaInput.value = HOY_ISO;
+    toast('No se pueden consultar fechas futuras.', true);
+    return;
+  }
+  void cargarPorFechaContable();
 });
 
 // ---- Navegación de pestañas (Insumos / Conciliación / Agente IA) ----
@@ -855,7 +780,7 @@ function guardarVista() {
   if (!appStarted) return; // sin sesión o cerrándola: no pisa lo guardado
   const vista = {
     panel: document.querySelector('.panel.active')?.id,
-    fecha: fechaContableSel,
+    fecha: fechaInput.value,
     scroll: window.scrollY,
     archivo: { id: detalleIdArchivo, pagina: detallePagina, origen: detalleOrigenPanel },
     cuenta: detalleCuentaActual,
@@ -871,10 +796,9 @@ if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'm
 async function restaurarVista() {
   let v = null;
   try { v = JSON.parse(sessionStorage.getItem(CLAVE_VISTA)); } catch { /* dañada: vista inicial */ }
-  if (!v || !el(v.panel)?.classList.contains('panel')) { await cargarPorFecha(); return; }
+  if (!v || !el(v.panel)?.classList.contains('panel')) { await cargarPorFechaContable(); return; }
   if (/^\d{4}-\d{2}-\d{2}$/.test(v.fecha || '') && v.fecha <= HOY_ISO) {
-    fechaContableSel = v.fecha;
-    actualizarTextoRango();
+    fechaInput.value = v.fecha;
   }
   (v.bloques || []).forEach((b) => bloquesPlantillaAbiertos.add(b));
   filtroCuentaPlantilla = String(v.filtroCuenta || '');
@@ -886,7 +810,7 @@ async function restaurarVista() {
     : enCuenta || v.archivo?.origen === 'conciliacion' ? 'conciliacion' : 'insumos';
   const boton = document.querySelector(`.nav button[onclick*="'${base}'"]`);
   activarPanel(base, boton); // de una vez, para que no se vea pasar Insumos
-  await cargarPorFecha();
+  await cargarPorFechaContable();
   if (document.readyState === 'loading') await new Promise((ok) => { document.addEventListener('DOMContentLoaded', ok, { once: true }); });
   const sigueEn = (id) => el(id).classList.contains('active'); // no mover a quien ya navegó
   if (!sigueEn(base)) return;
@@ -1566,26 +1490,17 @@ function abrirDetallePlantilla(fila) {
   renderDetalleCuenta({ ...base, concepto: pf.concepto, plantillaFila: fila });
 }
 
-function estadoFilaPlantillaCuenta(x, conValor) {
-  if (conValor) return x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula);
-  if (x.sinDevolucion) return TAG_SIN_DEVOLUCION;
-  return '<span class="tag info">Sin fuente automática</span>';
-}
-
-function creditoFilaPlantillaCuenta(x, conValor) {
-  if (x.g65?.valor != null) return `<i title="Candidato MPLS5434: no suma">${money(x.g65.valor)}</i>`;
-  return conValor ? money(x.credito) : '—';
-}
-
 function seccionPlantillaCuenta(f) {
   const filas = filasPlantillaActual.filter((x) => x.tipo === 'linea' && x.cuenta === f.cuenta);
   const html = filas.map((x) => {
     const conValor = x.fuente != null;
-    const estado = estadoFilaPlantillaCuenta(x, conValor);
+    const estado = conValor
+      ? (x.fuente === 'VISA' ? tagVisa(x.estado) : tagPlantilla(x.estado, x.formula))
+      : x.sinDevolucion ? TAG_SIN_DEVOLUCION : '<span class="tag info">Sin fuente automática</span>';
     const origen = [x.notaMotor, x.formula, x.nota].filter(Boolean).map(esc).join('<br>');
     const sel = x.fila === f.plantillaFila ? ' style="background:#fff8e1"' : '';
     return `<tr${sel}><td class="num">${x.fila}</td><td>${esc(x.concepto)}</td><td class="num">${conValor ? money(x.debito) : '—'}</td>
-      <td class="num">${creditoFilaPlantillaCuenta(x, conValor)}</td>
+      <td class="num">${x.g65?.valor != null ? `<i title="Candidato MPLS5434: no suma">${money(x.g65.valor)}</i>` : conValor ? money(x.credito) : '—'}</td>
       <td>${esc(x.g65 ? 'MPLS5434' : (x.fuente || ''))}</td><td>${x.g65 ? tagG65(x.g65) : estado}</td><td class="muted">${origen || '—'}</td></tr>`;
   }).join('');
   return `<div class="card section">

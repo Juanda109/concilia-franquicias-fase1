@@ -47,11 +47,25 @@ Crear el Secret en el namespace (no se versiona con valores reales):
 
 ```
 oc create secret generic concilia-oidc \
+  --from-literal=OIDC_CLIENT_ID='<client_id del client OIDC del ambiente>' \
   --from-literal=OIDC_CLIENT_SECRET='<secreto real del client OIDC>'
 ```
 
+`OIDC_CLIENT_ID` cambia por ambiente (dev/QA/prod), por eso va en este Secret
+y no en el ConfigMap ni en el código. Lo usan dos componentes:
+
+- `co-backend-concilia` (vía `envFrom`): sin él no arranca.
+- `co-frontend-concilia` (vía `secretKeyRef`): al arrancar el pod genera
+  `config.js` con este valor más `OIDC_AUTH_ENDPOINT` y `OIDC_REDIRECT_URI`
+  del ConfigMap `concilia-config` (script
+  `co-frontend-concilia/docker-entrypoint.d/40-concilia-config.sh`). La imagen
+  ya no trae el client_id, así que la misma imagen sirve para todos los
+  ambientes. Sin la variable, el front muestra "La configuración de
+  autenticación está incompleta." en vez de entrar con el client de otro
+  ambiente.
+
 `OIDC_CLIENT_SECRET` es el secreto real del client registrado en Nauthilus
-para este `client_id`. La sesión propia ya no usa una clave de firma: se
+para ese `client_id`. La sesión propia ya no usa una clave de firma: se
 administra desde la tabla `CON_SESION_ACTIVA` en la base de datos (ver
 `co-backend-concilia/README.md`), así que no hace falta ningún secreto
 adicional para que las réplicas compartan sesión.
@@ -61,7 +75,50 @@ Tras crear o actualizar el Secret, forzar que el Deployment lo recoja
 
 ```
 oc rollout restart deployment/co-backend-concilia
+oc rollout restart deployment/co-frontend-concilia
 ```
+
+## MinIO / AIStor (Secrets `minio-secret` y `minio-license`)
+
+`bucket/02-deployment.yaml` pasó de MinIO Community a **AIStor** (MinIO
+comercial, requiere licencia). Ninguna de las dos credenciales se versiona
+con valores reales — se crean directo en OKD, igual que `concilia-oidc`.
+
+```
+oc create secret generic minio-secret \
+  --from-literal=MINIO_ROOT_USER='<usuario real>' \
+  --from-literal=MINIO_ROOT_PASSWORD='<password real>'
+
+oc create secret generic minio-license \
+  --from-file=minio.license='<ruta al archivo .license/.jwt entregado por MinIO/AIStor>'
+```
+
+**Importante:** la contraseña y el JWT de licencia que se compartieron para
+armar este cambio llegaron pegados en texto plano en una conversación (no en
+un canal de secretos) — hay que tratarlos como comprometidos. No los uses
+tal cual en los Secrets de arriba: generá una contraseña nueva, y si la
+licencia de AIStor está atada a una cuenta/persona específica (el JWT
+compartido traía un email embebido), pedí al equipo de MinIO/Subnet que
+emita una licencia nueva o confirmá que esa sigue siendo válida para
+reutilizarse antes de cargarla en el clúster.
+
+Tras crear o actualizar cualquiera de los dos Secrets, igual que con
+`concilia-oidc`:
+
+```
+oc rollout restart statefulset/minio
+```
+
+**Pendiente antes de aplicar `bucket/02-deployment.yaml`:** la imagen usa
+`quay.io/minio/aistor/minio:latest` directo (confirmado que el pull sí
+funciona para esta imagen puntual, a diferencia de `minio/minio` community) —
+falta fijar un tag o digest concreto en vez de `:latest`. Si el pull llegara
+a fallar por autenticación (no por timeout/DNS), puede necesitar un
+`imagePullSecret` propio para quay.io en `imagePullSecrets` del StatefulSet.
+Los PVCs de MinIO y PostgreSQL se reemplazaron por versiones más pequeñas
+(`minio-data-v2` 10Gi, `postgresql-data-v2` 5Gi) y la CPU reservada bajó a
+200m: antes de aplicar seguir `migracion-pvc/README.md`, que copia los datos
+de los PVCs viejos.
 
 ## Estado
 
@@ -88,8 +145,16 @@ bloquea por seguridad referenciar archivos fuera de esta carpeta
 ```bash
 oc create configmap concilia-postgres-initdb \
   --from-file=../database/00_concilia_fase1_ddl_21_tablas.sql \
-  --from-file=../database/22_seed_insumos_esperados.sql
+  --from-file=../database/22_seed_insumos_esperados.sql \
+  --from-file=../database/23_seed_bines_canje.sql
 ```
+
+`23_seed_bines_canje.sql` es el catálogo BIN→TIPO_TARJETA (`CON_PARAMETRO_BIN_RED`)
+que usan `CAETParser`/`CANTParser` — sin él, **todas** las filas de CAET/CANT
+quedan sin clasificar (`TIPO=""`) y el filtro de persistencia las descarta
+todas, sin ningún error visible (0 registros procesados, estado "Procesado").
+Si ya tenés el ConfigMap creado sin este archivo, agregalo y corré el paso
+0.5 de abajo para el seed de BINES puntualmente.
 
 Si cambia el DDL, hay que recrear este ConfigMap (`oc create ... --dry-run=client -o yaml | oc apply -f -`)
 y reiniciar el pod de postgres para que un volumen ya inicializado no lo ignore.
@@ -115,6 +180,8 @@ oc exec deploy/co-db-concilia -- bash -c \
   'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/00_concilia_fase1_ddl_21_tablas.sql'
 oc exec deploy/co-db-concilia -- bash -c \
   'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/22_seed_insumos_esperados.sql'
+oc exec deploy/co-db-concilia -- bash -c \
+  'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -f /opt/app-root/src/postgresql-init/23_seed_bines_canje.sql'
 
 # Verificar (debe listar 21 tablas):
 oc exec deploy/co-db-concilia -- bash -c 'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -c "\dt"'
@@ -182,7 +249,8 @@ export SFTP_PASSWORD=...
 # 2. Crear el ConfigMap del DDL/seed (paso 0, no forma parte del kustomization)
 oc create configmap concilia-postgres-initdb \
   --from-file=database/00_concilia_fase1_ddl_21_tablas.sql \
-  --from-file=database/22_seed_insumos_esperados.sql
+  --from-file=database/22_seed_insumos_esperados.sql \
+  --from-file=database/23_seed_bines_canje.sql
 
 # 3. Construir con kustomize y resolver el resto de variables con envsubst
 kubectl kustomize IaC | envsubst | oc apply -f -

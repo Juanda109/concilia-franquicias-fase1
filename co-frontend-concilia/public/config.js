@@ -1,11 +1,10 @@
+// Valor por defecto de la imagen: SIN client_id a proposito. En OKD este
+// archivo se reemplaza al arrancar el pod (docker-entrypoint.d/
+// 40-concilia-config.sh) con OIDC_CLIENT_ID del Secret concilia-oidc y las
+// URLs del ConfigMap concilia-config. Si esas variables faltan, el front
+// muestra "La configuración de autenticación está incompleta." en vez de
+// entrar con el client de otro ambiente.
 window.AppConfig = {
   USE_NAUTILUS_AUTH: true,
   USE_PKCE: true,
-  // No es un secreto: es el client_id público de OIDC, el mismo que viaja
-  // en claro en la URL de /oidc/authorize en cada login. El scanner lo
-  // marca por tener forma de GUID (regla "Generic API Key"), falso
-  // positivo confirmado - no requiere rotación.
-  clientId: '1c29829d-3ddd-4110-8d7f-2eb8466645fd',
-  authEndpoint: 'https://preidp.work.global.platform.bbva.com/oidc/authorize',
-  redirectUri: 'https://co-ccrcs-frontend-concilia-ccrcs-genai-dev.apps.work.ocp.co.igrupobbva/',
 };

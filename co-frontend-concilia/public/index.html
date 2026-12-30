@@ -42,24 +42,9 @@
           <h1>Estado de insumos</h1>
           <p>Seguimiento de los 12 insumos esperados por jornada contable: recepción y procesamiento (parseo + carga a las tablas de resultado).</p>
         </div>
-        <div class="field rangoField">
-          <label for="rangoTrigger">Fecha contable</label>
-          <button type="button" id="rangoTrigger" class="rangoTrigger" aria-haspopup="dialog" aria-expanded="false">
-            <span id="rangoTexto">—</span>
-          </button>
-          <div id="rangoPopover" class="rangoPopover" hidden role="dialog" aria-label="Seleccionar fecha contable">
-            <div class="rangoCalHead">
-              <button type="button" id="rangoMesAnterior" class="iconBtn" aria-label="Mes anterior">‹</button>
-              <span id="rangoMesLabel"></span>
-              <button type="button" id="rangoMesSiguiente" class="iconBtn" aria-label="Mes siguiente">›</button>
-            </div>
-            <div id="rangoDiasLabel" class="rangoDiasLabel" aria-hidden="true"></div>
-            <div class="rangoGrid" id="rangoGrid"></div>
-            <div class="rangoFooter">
-              <span id="rangoAyuda" class="muted">Selecciona una fecha.</span>
-              <button type="button" id="rangoHoy" class="btn">Hoy</button>
-            </div>
-          </div>
+        <div class="field">
+          <label for="fecha">Fecha contable</label>
+          <input id="fecha" type="date">
         </div>
       </div>
 
@@ -95,7 +80,8 @@
         </div>
         <div id="cargaResultado" class="muted section"></div>
       </div>
-      <input id="uploadFileHidden" type="file" style="display:none" aria-label="Archivo a cargar">
+      <label for="uploadFileHidden" class="srOnly">Archivo del insumo a cargar</label>
+      <input id="uploadFileHidden" type="file" style="display:none" aria-label="Archivo del insumo a cargar">
     </section>
 
     <section id="detalleInsumo" class="panel">

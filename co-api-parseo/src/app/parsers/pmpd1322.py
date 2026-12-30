@@ -161,107 +161,6 @@ def _header_invalido(n, tipo, detalle, valor=None):
     return RecordError(n, None, "HEADER_INVALIDO", f"Encabezado {tipo} no coincide: {detalle}", valor)
 
 
-class _LectorListado:
-    """Maquina de estados del spool: fuera -> cabecera -> columnas -> detalle.
-
-    Una cabecera de pagina (ASA '1' o el titulo del listado) reinicia la pagina
-    y vuelve al estado 'cabecera'; las columnas se conservan entre paginas."""
-
-    def __init__(self, tipo: str):
-        self.tipo = tipo
-        self.incidencias, self.errores, self.diagnosticos, self.cabeceras = [], [], [], []
-        self.pagina = None
-        self.estado = "fuera"
-        self.cols = []
-        self.actual = None
-
-    def leer(self, lineas: list[str]) -> None:
-        manejadores = {"cabecera": self._linea_cabecera, "columnas": self._linea_columnas}
-        for n, linea in enumerate(lineas, start=1):
-            if not linea.strip():
-                continue
-            asa, cuerpo = linea[:1], linea[1:].rstrip()
-            if asa == "1" or CABECERA in cuerpo:
-                self._nueva_pagina(n, cuerpo)
-                continue
-            manejadores.get(self.estado, self._linea_detalle)(n, cuerpo)
-
-    def _fecha_cabecera(self, n: int, cuerpo: str):
-        m = _RE_FECHA.search(cuerpo)
-        if not m:
-            return None
-        if m.group(1) == "00-00-0000":
-            self.diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_NULA",
-                                                 "La cabecera trae FECHA: 00-00-0000", m.group(1)))
-            return None
-        try:
-            return _fecha(m.group(1))
-        except ValueError:
-            self.diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_INVALIDA",
-                                                 "Fecha de cabecera no reconocida", m.group(1)))
-            return None
-
-    def _nueva_pagina(self, n: int, cuerpo: str) -> None:
-        self.pagina = {"numero_linea": n, "fecha_listado": None, "programa": None, "titulo": None,
-                       "numero_pagina": None, "oficina": None}
-        self.pagina["fecha_listado"] = self._fecha_cabecera(n, cuerpo)
-        self.cabeceras.append(self.pagina)
-        self.estado, self.actual = "cabecera", None
-
-    def _linea_cabecera(self, _n: int, cuerpo: str) -> None:
-        m = _RE_PROGRAMA.search(cuerpo)
-        if m and self.pagina["programa"] is None:
-            self.pagina["programa"] = m.group(1)
-            pag = _RE_PAGINA.search(cuerpo)
-            self.pagina["numero_pagina"] = int(pag.group(1)) if pag else None
-            fin_titulo = pag.start() if pag else len(cuerpo)
-            self.pagina["titulo"] = cuerpo[m.end():fin_titulo].strip()
-            return
-        m = _RE_OFICINA.search(cuerpo)
-        if m:
-            self.pagina["oficina"] = m.group(1)
-            return
-        if _es_guiones(cuerpo):
-            self.estado = "columnas"
-
-    def _linea_columnas(self, n: int, cuerpo: str) -> None:
-        if _es_guiones(cuerpo):
-            if not self.cols:
-                self.errores.append(_header_invalido(n, self.tipo, "falta la linea de titulos de columna entre las lineas de guiones"))
-            self.estado = "detalle"
-            return
-        self.cols = _columnas(" " + cuerpo)  # indices de columna = posicion en la linea completa
-        for _, _, campo, titulo in self.cols:
-            if campo is None and titulo:
-                self.diagnosticos.append(RecordError(n, titulo, "COLUMNA_NO_RECONOCIDA",
-                                                     f"Columna '{titulo}' del encabezado no tiene campo; su valor queda solo en LINEA_ORIGINAL",
-                                                     titulo))
-        if not any(c[2] == "numero" for c in self.cols):
-            self.errores.append(_header_invalido(n, self.tipo, "los titulos de columna no traen la columna NUMERO",
-                                                 cuerpo.strip()[:200]))
-
-    def _linea_detalle(self, n: int, cuerpo: str) -> None:
-        if _es_guiones(cuerpo):
-            return
-        valores = _asignar(" " + cuerpo, self.cols)
-        if valores.get("numero"):
-            self.actual = {"numero_linea": n, "numero_pagina": self.pagina["numero_pagina"],
-                           "programa": self.pagina["programa"], "oficina": self.pagina["oficina"],
-                           "fecha_listado": self.pagina["fecha_listado"],
-                           "descripcion": None, "linea_original": enmascarar_linea(cuerpo)}
-            self.actual.update(valores)
-            self.incidencias.append(self.actual)
-            return
-        texto_linea = cuerpo.strip()
-        if self.actual is not None and not texto_linea.upper().startswith(("TOTAL", "***")):
-            previa = self.actual["descripcion"]
-            self.actual["descripcion"] = f"{previa} {texto_linea}" if previa else texto_linea
-            return
-        self.diagnosticos.append(RecordError(n, None, "LINEA_NO_RECONOCIDA",
-                                             "Linea de detalle sin NUMERO que no es continuacion de una incidencia",
-                                             enmascarar_linea(texto_linea)[:200]))
-
-
 def leer_listado(lineas: list[str], tipo: str = "PMPD1322"):
     """Recorre el spool y devuelve (incidencias, errores, diagnosticos, cabeceras).
 
@@ -270,12 +169,89 @@ def leer_listado(lineas: list[str], tipo: str = "PMPD1322"):
     y linea_original (ya enmascarada). Si el archivo no empieza con la cabecera
     del listado devuelve un unico HEADER_INVALIDO, igual que los demas parsers
     cuando el encabezado no coincide."""
+    incidencias, errores, diagnosticos, cabeceras = [], [], [], []
     primera = next((l for l in lineas if l.strip()), "")
     if CABECERA not in primera:
-        return [], [_header_invalido(1, tipo, f"el archivo no es un listado PMPD1322 ({CABECERA})")], [], []
-    lector = _LectorListado(tipo)
-    lector.leer(lineas)
-    return lector.incidencias, lector.errores, lector.diagnosticos, lector.cabeceras
+        errores.append(_header_invalido(1, tipo, f"el archivo no es un listado PMPD1322 ({CABECERA})"))
+        return incidencias, errores, diagnosticos, cabeceras
+    pagina = None
+    estado = "fuera"   # fuera -> cabecera -> columnas -> detalle
+    cols = []
+    actual = None
+    for n, linea in enumerate(lineas, start=1):
+        if not linea.strip():
+            continue
+        asa, cuerpo = linea[:1], linea[1:].rstrip()
+        cuerpo_col = " " + cuerpo  # indices de columna = posicion en la linea completa
+        if asa == "1" or CABECERA in cuerpo:
+            pagina = {"numero_linea": n, "fecha_listado": None, "programa": None, "titulo": None,
+                      "numero_pagina": None, "oficina": None}
+            m = _RE_FECHA.search(cuerpo)
+            if m:
+                if m.group(1) == "00-00-0000":
+                    diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_NULA",
+                                                    "La cabecera trae FECHA: 00-00-0000", m.group(1)))
+                else:
+                    try:
+                        pagina["fecha_listado"] = _fecha(m.group(1))
+                    except ValueError:
+                        diagnosticos.append(RecordError(n, "FECHA_LISTADO", "FECHA_LISTADO_INVALIDA",
+                                                        "Fecha de cabecera no reconocida", m.group(1)))
+            cabeceras.append(pagina)
+            estado, actual = "cabecera", None
+            continue
+        if estado == "cabecera":
+            m = _RE_PROGRAMA.search(cuerpo)
+            if m and pagina["programa"] is None:
+                pagina["programa"] = m.group(1)
+                pag = _RE_PAGINA.search(cuerpo)
+                pagina["numero_pagina"] = int(pag.group(1)) if pag else None
+                fin_titulo = pag.start() if pag else len(cuerpo)
+                pagina["titulo"] = cuerpo[m.end():fin_titulo].strip()
+                continue
+            m = _RE_OFICINA.search(cuerpo)
+            if m:
+                pagina["oficina"] = m.group(1)
+                continue
+            if _es_guiones(cuerpo):
+                estado = "columnas"
+                continue
+            continue
+        if estado == "columnas":
+            if _es_guiones(cuerpo):
+                if not cols:
+                    errores.append(_header_invalido(n, tipo, "falta la linea de titulos de columna entre las lineas de guiones"))
+                estado = "detalle"
+                continue
+            cols = _columnas(cuerpo_col)
+            for _, _, campo, titulo in cols:
+                if campo is None and titulo:
+                    diagnosticos.append(RecordError(n, titulo, "COLUMNA_NO_RECONOCIDA",
+                                                    f"Columna '{titulo}' del encabezado no tiene campo; su valor queda solo en LINEA_ORIGINAL",
+                                                    titulo))
+            if not any(c[2] == "numero" for c in cols):
+                errores.append(_header_invalido(n, tipo, "los titulos de columna no traen la columna NUMERO",
+                                                cuerpo.strip()[:200]))
+            continue
+        # estado == "detalle"
+        if _es_guiones(cuerpo):
+            continue
+        valores = _asignar(cuerpo_col, cols)
+        if valores.get("numero"):
+            actual = {"numero_linea": n, "numero_pagina": pagina["numero_pagina"], "programa": pagina["programa"],
+                      "oficina": pagina["oficina"], "fecha_listado": pagina["fecha_listado"],
+                      "descripcion": None, "linea_original": enmascarar_linea(cuerpo)}
+            actual.update(valores)
+            incidencias.append(actual)
+            continue
+        texto_linea = cuerpo.strip()
+        if actual is not None and not texto_linea.upper().startswith(("TOTAL", "***")):
+            actual["descripcion"] = f"{actual['descripcion']} {texto_linea}" if actual["descripcion"] else texto_linea
+            continue
+        diagnosticos.append(RecordError(n, None, "LINEA_NO_RECONOCIDA",
+                                        "Linea de detalle sin NUMERO que no es continuacion de una incidencia",
+                                        enmascarar_linea(texto_linea)[:200]))
+    return incidencias, errores, diagnosticos, cabeceras
 
 
 def _validar_programa(cabeceras, permitidos, errores, tipo):

@@ -1,3 +1,4 @@
+from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
@@ -13,7 +14,10 @@ from app.auth.session import (
 from app.core.auth_config import auth_settings
 
 router = APIRouter(prefix="/api/v0", tags=["Auth"])
-_SESSION_COOKIE = Cookie(default=None)
+
+# Cookie de sesion opcional, declarada con Annotated en vez de un
+# Cookie() como valor por defecto (flake8-bugbear B008).
+SessionCookie = Annotated[str | None, Cookie()]
 
 
 class ExchangeRequest(BaseModel):
@@ -31,13 +35,9 @@ async def oidc_exchange(payload: ExchangeRequest, response: Response):
             payload.code, payload.redirect_uri, payload.code_verifier
         )
     except OidcInvalid as exc:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, str(exc)
-        ) from None
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from None
     except PermissionError as exc:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, str(exc)
-        ) from None
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from None
     except OidcUnavailable as exc:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)
@@ -58,14 +58,12 @@ async def oidc_exchange(payload: ExchangeRequest, response: Response):
 
 
 @router.get("/me")
-async def me(session_token: str | None = _SESSION_COOKIE):
+async def me(session_token: SessionCookie = None):
     return {"authenticated": True, **read_session(session_token)}
 
 
 @router.post("/auth/logout")
-async def logout(
-    response: Response, session_token: str | None = _SESSION_COOKIE
-):
+async def logout(response: Response, session_token: SessionCookie = None):
     id_token = revoke_session(session_token)
     response.delete_cookie(
         key=COOKIE_NAME,

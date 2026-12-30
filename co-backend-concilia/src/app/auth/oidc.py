@@ -144,10 +144,9 @@ class OidcClient:
         if code_verifier:
             form["code_verifier"] = code_verifier
         secret = auth_settings.oidc_client_secret
+        # auth_config ya exige el secreto al arrancar con AUTH_ENABLED; esta
+        # validacion explicita reemplaza el assert (python -O lo eliminaria).
         if secret is None:
-            # No debería ocurrir: auth_config.py ya exige OIDC_CLIENT_SECRET
-            # cuando AUTH_ENABLED=true. Se valida de nuevo aquí porque
-            # `assert` se elimina en bytecode optimizado (python -O).
             raise OidcUnavailable("OIDC_CLIENT_SECRET no configurado")
         logger.info(
             "OIDC exchange: POST %s client_id=%s redirect_uri=%s pkce=%s",
