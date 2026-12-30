@@ -30,6 +30,51 @@ spec:
                   matchLabels:
                     app: co-backend-concilia
                 topologyKey: kubernetes.io/hostname
+      # Deja el esquema de PostgreSQL al dia antes de arrancar el backend, en
+      # cada pod nuevo (despliegue, cambio de imagen o reinicio). Usa la misma
+      # imagen que el backend y los .sql del ConfigMap concilia-postgres-initdb.
+      # Si falla, el pod no arranca y los pods anteriores siguen atendiendo.
+      # La etiqueta de la imagen debe ser siempre la misma del contenedor backend.
+      initContainers:
+        - name: migrar-esquema
+          image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-backend-concilia:v1.30
+          imagePullPolicy: Always
+          command: ["python", "-m", "app.core.migraciones", "/sql"]
+          env:
+            - name: TZ
+              value: America/Bogota
+            - name: POSTGRESQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: POSTGRESQL_USER
+            - name: POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: POSTGRESQL_PASSWORD
+            - name: POSTGRESQL_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: POSTGRESQL_DATABASE
+            - name: DATABASE_URL
+              value: postgresql://$(POSTGRESQL_USER):$(POSTGRESQL_PASSWORD)@postgresql:5432/$(POSTGRESQL_DATABASE)
+          volumeMounts:
+            - name: sql-esquema
+              mountPath: /sql
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: sql-esquema
+          configMap:
+            name: concilia-postgres-initdb
       containers:
         - name: backend
           image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-backend-concilia:v1.23
