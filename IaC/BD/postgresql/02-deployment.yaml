@@ -57,6 +57,20 @@ spec:
                 secretKeyRef:
                   name: postgresql-secret
                   key: POSTGRESQL_DATABASE
+            # Usuario de solo lectura del Agente IA (ver 04-configmap-start.yaml).
+            # Opcionales: sin ellos PostgreSQL arranca igual y no lo crea.
+            - name: AGENTE_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: AGENTE_DB_USER
+                  optional: true
+            - name: AGENTE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: AGENTE_DB_PASSWORD
+                  optional: true
             - name: PGDATA
               value: /var/lib/pgsql/data
           volumeMounts:
@@ -64,6 +78,9 @@ spec:
               mountPath: /var/lib/pgsql/data
             - name: postgresql-init
               mountPath: /opt/app-root/src/postgresql-init
+              readOnly: true
+            - name: postgresql-start
+              mountPath: /opt/app-root/src/postgresql-start
               readOnly: true
           startupProbe:
             exec:
@@ -107,3 +124,6 @@ spec:
         - name: postgresql-init
           configMap:
             name: concilia-postgres-initdb
+        - name: postgresql-start
+          configMap:
+            name: concilia-postgres-start

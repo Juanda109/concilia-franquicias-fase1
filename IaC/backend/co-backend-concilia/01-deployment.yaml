@@ -60,6 +60,14 @@ spec:
                   key: POSTGRESQL_DATABASE
             - name: DATABASE_URL
               value: postgresql://$(POSTGRESQL_USER):$(POSTGRESQL_PASSWORD)@postgresql:5432/$(POSTGRESQL_DATABASE)
+            # Usuario de solo lectura del Agente IA: la migracion le da SELECT
+            # solo sobre las tablas que lee el agente (hallazgo H-01).
+            - name: AGENTE_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: AGENTE_DB_USER
+                  optional: true
           volumeMounts:
             - name: sql-esquema
               mountPath: /sql
@@ -130,6 +138,21 @@ spec:
                   key: POSTGRESQL_DATABASE
             - name: DATABASE_URL
               value: postgresql://$(POSTGRESQL_USER):$(POSTGRESQL_PASSWORD)@postgresql:5432/$(POSTGRESQL_DATABASE)
+            # Las herramientas del Agente IA se conectan con este usuario de
+            # solo lectura, nunca con el del backend (hallazgo H-01). Sin el,
+            # el agente responde que no puede consultar.
+            - name: AGENTE_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: AGENTE_DB_USER
+                  optional: true
+            - name: AGENTE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: AGENTE_DB_PASSWORD
+                  optional: true
           resources:
             requests:
               cpu: 100m

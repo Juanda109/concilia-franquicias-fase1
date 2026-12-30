@@ -93,6 +93,8 @@ Qué hace, bajo un `pg_advisory_lock` para que las dos réplicas no migren a la 
    en `CON_ESQUEMA_VERSION` y registra cada una con su SHA-256. En una base
    nueva las registra como `BASE`, porque el DDL consolidado ya las incluye.
 4. Corre el DDL consolidado completo (índices).
+5. Deja al usuario del Agente IA con `SELECT` solo sobre las tablas que lee el
+   agente (ver la sección siguiente).
 
 Si algo falla, el initContainer termina con error, el pod nuevo no arranca y
 los pods anteriores siguen atendiendo. El motivo queda en
@@ -129,6 +131,52 @@ oc logs deploy/co-backend-concilia -c migrar-esquema
 oc exec deploy/co-db-concilia -- bash -c \
   'psql -U "$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" -c "SELECT version, archivo, modo, fecha_aplicacion FROM con_esquema_version ORDER BY version"'
 ```
+
+## Usuario de base de datos del Agente IA (solo lectura)
+
+Las herramientas del Agente IA no usan el usuario del backend, que puede
+escribir: se conectan con un usuario propio que la base solo deja leer
+(hallazgo H-01 del informe de pruebas). Lo arman tres piezas:
+
+- `BD/postgresql/04-configmap-start.yaml`: script que PostgreSQL ejecuta en
+  cada arranque. Crea o corrige el usuario: sin superusuario, sin crear bases
+  ni roles, con `default_transaction_read_only`, `statement_timeout` de 25 s y
+  hasta 10 conexiones.
+- El initContainer `migrar-esquema` le quita todo permiso sobre las tablas y le
+  da `SELECT` solo sobre la lista `TABLAS_LECTURA` de
+  `co-backend-concilia/src/app/agente/acceso_bd.py`. Se recalcula en cada
+  despliegue. Las sesiones, el consumo del agente y el control de versiones del
+  esquema quedan fuera.
+- El contenedor `backend` arma la conexión del agente con `AGENTE_DB_USER` y
+  `AGENTE_DB_PASSWORD` sobre el mismo servidor y base de `DATABASE_URL`.
+
+Para activarlo en un ambiente, agregar las dos claves al Secret
+`postgresql-secret` (no se versionan valores reales; la clave se genera aparte y
+no se pega en chats ni tickets):
+
+```bash
+oc patch secret postgresql-secret --type merge -p \
+  '{"stringData":{"AGENTE_DB_USER":"concilia_agente","AGENTE_DB_PASSWORD":"<clave generada>"}}'
+oc apply -k IaC/                            # ConfigMap del script y deployments
+oc rollout restart deploy/postgresql         # crea el usuario
+oc rollout restart deploy/co-backend-concilia   # otorga permisos y usa el usuario
+```
+
+Mientras esas claves no existan, PostgreSQL y el backend arrancan igual, pero
+el agente responde que no puede consultar: nunca vuelve a usar el usuario del
+backend. Solo con `APP_ENV=local` (docker-compose) usa `DATABASE_URL`.
+
+Para rotar la clave: cambiarla en el Secret y reiniciar los dos deployments.
+
+Verificar:
+
+```bash
+oc logs deploy/postgresql | grep usuario-agente
+oc logs deploy/co-backend-concilia -c migrar-esquema | grep agente
+```
+
+Si una herramienta nueva del agente lee otra tabla, agregarla a
+`TABLAS_LECTURA`; sin eso la base la rechaza con permiso denegado.
 
 ## Variables pendientes de resolver
 

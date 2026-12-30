@@ -11,6 +11,9 @@ Pasos, todos bajo un candado de PostgreSQL para que dos pods no migren a la vez:
   3. Aplica en orden las migraciones VNN__*.sql que no esten registradas en
      CON_ESQUEMA_VERSION y registra cada una.
   4. Corre el DDL consolidado completo (indices incluidos).
+  5. Si AGENTE_DB_USER esta definido, deja al usuario del agente con SELECT
+     solo sobre app.agente.acceso_bd.TABLAS_LECTURA (hallazgo H-01). El usuario
+     lo crea PostgreSQL al arrancar; si todavia no existe, solo se advierte.
 
 Una base ya poblada sin CON_ESQUEMA_VERSION (creada a mano antes de este
 mecanismo) recibe todas las migraciones: deben ser idempotentes.
@@ -27,6 +30,9 @@ import time
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
+
+from app.agente.acceso_bd import TABLAS_LECTURA
 
 DDL = "00_concilia_fase1_ddl_21_tablas.sql"
 SEED_INSUMOS = "22_seed_insumos_esperados.sql"
@@ -97,6 +103,28 @@ def existe_tabla(conn: psycopg.Connection, tabla: str) -> bool:
     return conn.execute("SELECT to_regclass(%s) IS NOT NULL", (tabla,)).fetchone()[0]
 
 
+def permisos_agente(conn: psycopg.Connection, rol: str) -> str:
+    """Quita al rol todo permiso sobre tablas y secuencias del esquema public y
+    le da SELECT solo sobre TABLAS_LECTURA. Idempotente: corre en cada despliegue,
+    asi una tabla quitada de la lista pierde el permiso."""
+    if rol == conn.info.user:
+        raise ValueError("AGENTE_DB_USER no puede ser el mismo usuario del backend")
+    if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (rol,)).fetchone():
+        return f"El usuario del agente {rol!r} no existe todavia; no se otorgan permisos"
+    r = sql.Identifier(rol)
+    with conn.transaction():
+        conn.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(r))
+        conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {}").format(r))
+        conn.execute(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(r))
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(r))
+        tablas = [t for t in TABLAS_LECTURA if existe_tabla(conn, t.lower())]
+        if tablas:
+            conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(
+                sql.SQL(", ").join(sql.Identifier(t.lower()) for t in tablas), r))
+    faltan = sorted(set(TABLAS_LECTURA) - set(tablas))
+    return f"Usuario del agente: SELECT sobre {len(tablas)} tablas" + (f"; no existen: {faltan}" if faltan else "")
+
+
 def migrar(conn: psycopg.Connection, carpeta: Path) -> dict:
     ddl = (carpeta / DDL).read_text(encoding="utf-8")
     resumen = {"aplicadas": [], "base": [], "seeds": [], "advertencias": []}
@@ -133,6 +161,10 @@ def migrar(conn: psycopg.Connection, carpeta: Path) -> dict:
             resumen["base" if base_nueva else "aplicadas"].append(f.name)
 
         ejecutar(conn, ddl)
+
+        rol = os.getenv("AGENTE_DB_USER", "").strip()
+        if rol:
+            resumen["agente"] = permisos_agente(conn, rol)
     finally:
         conn.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
     return resumen
@@ -149,6 +181,8 @@ def main() -> int:
         return 1
     for a in r["advertencias"]:
         log.warning(a)
+    if "agente" in r:
+        (log.warning if "no existe" in r["agente"] else log.info)(r["agente"])
     log.info("Esquema al dia. Seeds: %s. Migraciones aplicadas: %s. Registradas como base: %s.",
              r["seeds"] or "ninguno", r["aplicadas"] or "ninguna", len(r["base"]))
     return 0
