@@ -118,7 +118,10 @@ a fallar por autenticación (no por timeout/DNS), puede necesitar un
 Los PVCs de MinIO y PostgreSQL se reemplazaron por versiones más pequeñas
 (`minio-data-v2` 10Gi, `postgresql-data-v2` 5Gi) y la CPU reservada bajó a
 200m: antes de aplicar seguir `migracion-pvc/README.md`, que copia los datos
-de los PVCs viejos.
+de los PVCs viejos. Después `postgresql-data-v2` se amplió a 20Gi: con 5Gi
+PostgreSQL dejaba de responder a la sonda de liveness en dev (probable disco
+lleno por las cargas diarias). Ampliar se hace en caliente, sin cambiar de
+nombre (`ceph-rbd` permite expandir el volumen).
 
 ## Estado
 

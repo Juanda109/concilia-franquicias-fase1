@@ -10,6 +10,10 @@ PostgreSQL a 200m y reducir los PVCs, que estaban casi vacíos.
 | PVC PostgreSQL | `postgresql-data` 10Gi (ceph-rbd) | **`postgresql-data-v2` 5Gi** |
 | PVC MinIO | `minio-data-pvc` 50Gi (cephfs-sc) | **`minio-data-v2` 10Gi** |
 
+Después de la migración `postgresql-data-v2` se amplió a **20Gi** en
+`BD/postgresql/01-pvc.yaml`: con 5Gi la sonda de liveness de PostgreSQL fallaba
+en dev. La ampliación se aplica en caliente sobre el mismo PVC.
+
 ## Por qué los PVCs cambian de nombre
 
 Kubernetes **no permite reducir** un PVC: `oc apply` con un tamaño menor falla

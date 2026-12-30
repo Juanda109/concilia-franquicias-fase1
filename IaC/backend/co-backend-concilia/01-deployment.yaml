@@ -77,7 +77,7 @@ spec:
             name: concilia-postgres-initdb
       containers:
         - name: backend
-          image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-backend-concilia:v1.23
+          image: artifactory.globaldevtools.bbva.com:443/co-genai-public-cloud-docker-local/ccrcs-genai/co-backend-concilia:v1.30
           imagePullPolicy: Always
       
           ports:
